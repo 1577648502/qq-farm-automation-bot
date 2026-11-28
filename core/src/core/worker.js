@@ -27,6 +27,7 @@ const ranch = require('../services/ranch');
 const { startRanchCheckLoop, stopRanchCheckLoop } = ranch;
 const adGift = require('../services/ad-gift');
 const { getActivityOverview, drawLottery, drawActivity, claimBattlePassRewards, claimActivityTasks, claimDailySignin, exchangeShopGoods, performQingniangBrew, sellQingniangBrew, shareSellQingniangBrew, getStarActivityOverview, exchangeStarShopGoods, lightUpStarRegister, checkAndLightUpStar } = require('../services/activity');
+const activityWindow = require('../services/activity-window');
 const { performDailyMonthCardGift, getMonthCardDailyState } = require('../services/monthcard');
 const { performDailyVipGift, getVipDailyState } = require('../services/qqvip');
 const { performDailyRedPacket, getRedPacketDailyState } = require('../services/redpacket');
@@ -148,6 +149,20 @@ function canRunTasks() {
 }
 
 /**
+ * 活动时间窗闸门(2026-11-28): 活动未开始/已结束 → 该活动的自动化下线。
+ * 依据 ActivityService.List 的 all_activities 时间窗, 见 services/activity-window.js。
+ * ⚠ fail-open: 时间窗检查异常(断网/协议变化/活动改名)一律放行, 不能因此停掉挂机。
+ */
+async function isActivityOpen(key) {
+    try {
+        const r = await activityWindow.checkWindow(key);
+        return !!r.open;
+    } catch {
+        return true;
+    }
+}
+
+/**
  * 当前"为什么不在线"的可读原因(推给面板, 免得用户只看到"已离线"却不知道原因)
  * null = 在线
  */
@@ -202,12 +217,15 @@ async function runDailyRoutines(force = false) {
         // 单独 catch: 红包出问题不该连累后面的每日任务(外层 catch 会把整轮都中断)。
         await performDailyRedPacket(force).catch(() => null);
         await checkAndBuyMysteryShop();
-        await checkAndLightUpStar();
+        // 活动类任务按服务端时间窗开关: 活动结束就下线, 不再每天空跑
+        if (await isActivityOpen('star')) await checkAndLightUpStar();
         await checkAndClaimSolarTerms();
-        await require('../services/weather').checkAndRunWeatherTasks();
-        await require('../services/weather').checkAndRunWeatherResearch();
-        await require('../services/charity').checkAndRunCharityTasks();
-        await require('../services/mengchong').checkAndRunMengchongTasks();
+        if (await isActivityOpen('weather')) {
+            await require('../services/weather').checkAndRunWeatherTasks();
+            await require('../services/weather').checkAndRunWeatherResearch();
+        }
+        if (await isActivityOpen('charity')) await require('../services/charity').checkAndRunCharityTasks();
+        if (await isActivityOpen('mengchong')) await require('../services/mengchong').checkAndRunMengchongTasks();
         // 每日购买中级挑战书(150 金豆豆/个, 数量可在设置里调)
         await runBuyChallengeBooks('daily_routine');
         // 限时礼包(藏品礼包): 按服务端限购买满 + 买完开包
@@ -220,8 +238,8 @@ async function runDailyRoutines(force = false) {
         await runMapleShareDaily('daily_routine');
         // 快乐不独享: 每日快乐值 + 档位奖励
         await runHappyShare('daily_routine');
-        // 牧歌初启(11-17 新活动): 档位/助力/任务/分享奖励一键领取
-        await require('../services/activity').claimMugeActivity({ verbose: false }).catch(() => null);
+        // 牧歌初启(11-17 新活动): 档位/助力/任务/分享奖励一键领取(活动时间窗内)
+        await runMuge('daily_routine');
         // 奶茶热销中: 领收银台收益 + 加工 + 喇叭
         await runMilkTea('daily_routine');
         // 看广告礼包(跳过广告直接领)
@@ -271,6 +289,9 @@ async function runAutumnWish(reason = 'interval') {
     if (AUTUMN_WISH_BREAKER.isOpen()) return { skipped: true, reason: '熔断中' };
     const cfg = getAutumnWishConfig();
     const out = { wish: null, firework: null };
+    // 两个子功能都关时直接返回, 不查时间窗(零请求)
+    if (!cfg.wishEnabled && !(cfg.fireworkEnabled && cfg.fireworkCount > 0)) return out;
+    if (!(await isActivityOpen('autumnWish'))) return { skipped: true, reason: '活动未开放' };
 
     if (cfg.wishEnabled) {
         try {
@@ -351,6 +372,7 @@ async function runMilkTea(reason = 'interval') {
     if (!getActivityStatus().milkTeaEnabled) return { skipped: true, reason: 'disabled' };
     const cfg = getMilkTeaConfig();
     if (!cfg.enabled) return { skipped: true, reason: 'disabled' };
+    if (!(await isActivityOpen('milkTea'))) return { skipped: true, reason: '活动未开放' };
     try {
         const r = await milkTea.runMilkTea({
             cashier: cfg.cashier,
@@ -391,6 +413,7 @@ async function runMapleShareDaily(reason = 'interval') {
     if (!canRunTasks()) return { skipped: true, reason: 'offline' };
     if (!getActivityStatus().mapleEnabled) return { skipped: true, reason: 'disabled' };
     if (mapleMarket.hasSharedToday()) return { skipped: true, reason: '今天已分享' };
+    if (!(await isActivityOpen('maple'))) return { skipped: true, reason: '活动未开放' };
     try {
         const r = await mapleMarket.reportShareCrit();
         if (r && r.ok && !r.skipped) {
@@ -414,6 +437,7 @@ async function runMaple(reason = 'interval') {
     if (!getActivityStatus().mapleEnabled) return { skipped: true, reason: 'disabled' };
     const cfg = getMapleConfig();
     if (!cfg.enabled) return { skipped: true, reason: 'disabled' };
+    if (!(await isActivityOpen('maple'))) return { skipped: true, reason: '活动未开放' };
     try {
         const r = await mapleMarket.runAuto({
             claimSeed: true,
@@ -460,6 +484,7 @@ async function runHappyShare(reason = 'interval') {
     if (!canRunTasks()) return { skipped: true, reason: 'offline' };
     if (HAPPY_SHARE_BREAKER.isOpen()) return { skipped: true, reason: '熔断中' };
     if (!getHappyShareEnabled()) return { skipped: true, reason: 'disabled' };
+    if (!(await isActivityOpen('happyShare'))) return { skipped: true, reason: '活动未开放' };
     try {
         const r = await happyShare.checkAndRunHappyShare(false);
         if (r.daily && r.daily.ok) {
@@ -480,6 +505,16 @@ async function runHappyShare(reason = 'interval') {
         else if (!st) log('活动', `快乐不独享处理失败: ${e.message}`, { module: 'activity', event: '快乐不独享', result: 'error', trigger: reason });
         return { ok: false, reason: e.message };
     }
+}
+
+/**
+ * 牧歌初启: 档位/助力/任务/分享奖励一键领取 —— 仅活动时间窗内执行
+ * 活动结束后自动下线: 不再每 20 分钟空发 5 条 Operate。
+ */
+async function runMuge(_reason = 'interval') {
+    if (!canRunTasks()) return { skipped: true, reason: 'offline' };
+    if (!(await isActivityOpen('muge'))) return { skipped: true, reason: '活动未开放' };
+    return require('../services/activity').claimMugeActivity({ verbose: false }).catch(() => null);
 }
 
 /**
@@ -659,8 +694,9 @@ function startDailyRoutineTimer() {
         runAdGift('interval').catch(() => null);
     }, { preventOverlap: true });
     // 牧歌初启(11-17 新活动): 每 20 分钟自查一次(档位/任务是进度驱动, 中途达标要及时领)
+    // 活动时间窗外 runMuge 直接跳过, 不发请求。
     workerScheduler.setIntervalTask('muge_interval', 20 * 60 * 1000, () => {
-        require('../services/activity').claimMugeActivity({ verbose: false }).catch(() => null);
+        runMuge('interval').catch(() => null);
     }, { preventOverlap: true });
     // 红包: 每 20 分钟自查(可领状态可能中途变化, 领完当天就不再请求)
     workerScheduler.setIntervalTask('red_packet_interval', 20 * 60 * 1000, () => {
@@ -1011,8 +1047,9 @@ function applyRuntimeConfig(snapshot, syncNow = false) {
 
             // 千星游记自动点亮 关->开 时立即执行一次
             if (!(prevAuto && prevAuto.star_light_up) && (nextAuto && nextAuto.star_light_up)) {
-                workerScheduler.setTimeoutTask('star_light_up_immediate', 500, () => {
+                workerScheduler.setTimeoutTask('star_light_up_immediate', 500, async () => {
                     if (!canRunTasks()) return;
+                    if (!(await isActivityOpen('star'))) return;
                     checkAndLightUpStar().catch(() => null);
                 });
             }
@@ -1063,32 +1100,36 @@ function applyRuntimeConfig(snapshot, syncNow = false) {
 
             // 雨落成诗每日任务 关->开 时立即执行一次
             if (!(prevAuto && prevAuto.weather_task) && (nextAuto && nextAuto.weather_task)) {
-                workerScheduler.setTimeoutTask('weather_task_immediate', 500, () => {
+                workerScheduler.setTimeoutTask('weather_task_immediate', 500, async () => {
                     if (!canRunTasks()) return;
+                    if (!(await isActivityOpen('weather'))) return;
                     require('../services/weather').checkAndRunWeatherTasks().catch(() => null);
                 });
             }
 
             // 雨落成诗气象研究 关->开 时立即执行一次
             if (!(prevAuto && prevAuto.weather_research) && (nextAuto && nextAuto.weather_research)) {
-                workerScheduler.setTimeoutTask('weather_research_immediate', 500, () => {
+                workerScheduler.setTimeoutTask('weather_research_immediate', 500, async () => {
                     if (!canRunTasks()) return;
+                    if (!(await isActivityOpen('weather'))) return;
                     require('../services/weather').checkAndRunWeatherResearch().catch(() => null);
                 });
             }
 
             // 公益小红花每日任务 关->开 时立即执行一次
             if (!(prevAuto && prevAuto.charity_task) && (nextAuto && nextAuto.charity_task)) {
-                workerScheduler.setTimeoutTask('charity_task_immediate', 500, () => {
+                workerScheduler.setTimeoutTask('charity_task_immediate', 500, async () => {
                     if (!canRunTasks()) return;
+                    if (!(await isActivityOpen('charity'))) return;
                     require('../services/charity').checkAndRunCharityTasks().catch(() => null);
                 });
             }
 
             // 萌宠游记每日任务 关->开 时立即执行一次
             if (!(prevAuto && prevAuto.mengchong_task) && (nextAuto && nextAuto.mengchong_task)) {
-                workerScheduler.setTimeoutTask('mengchong_task_immediate', 500, () => {
+                workerScheduler.setTimeoutTask('mengchong_task_immediate', 500, async () => {
                     if (!canRunTasks()) return;
+                    if (!(await isActivityOpen('mengchong'))) return;
                     require('../services/mengchong').checkAndRunMengchongTasks().catch(() => null);
                 });
             }
