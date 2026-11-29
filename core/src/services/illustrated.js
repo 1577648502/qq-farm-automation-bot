@@ -157,28 +157,61 @@ async function getIllustratedOverview(opts = {}) {
 }
 
 /**
- * 手动领取图鉴奖励并打印结果
+ * 图鉴领奖互斥锁(同一 worker 进程内)
+ *
+ * 自动探测(task.js, 10min)与牧场巡检(ranch.js → claimIllustratedRewards, 10min)
+ * 是两套独立调度, 可能同时触发: 各发一遍 ClaimAllRewardsV2 会重复领请求,
+ * 两边的背包增量窗口还会互相把同一笔入账各记一次。后到者直接跳过即可。
+ */
+let _claimBusy = false;
+function tryBeginIllustratedClaim() {
+    if (_claimBusy) return false;
+    _claimBusy = true;
+    return true;
+}
+function endIllustratedClaim() {
+    _claimBusy = false;
+}
+
+/**
+ * 手动/牧场巡检领取图鉴奖励并打印结果
+ *
+ * ⚠ 2026-11-29 修正: 已领完时服务端**仍会回显**奖励 —— 实测回包恒为
+ *   2×1002×200(1/101 两类各一份总奖励), 但背包点券 95 秒内 0 增长。
+ *   因此 claimed 以「背包对应物品实际增加」为准, 回包 items 仅作为展示明细返回。
  */
 async function claimIllustratedRewards() {
     // 领奖请求带 list_type(抓包: 领牧场普通动物图鉴发 {1:101})
     // ⚠ 不预先用列表判断可领: 101 的总进度奖励与单条目 has_reward 无关,
     //   列表里也没有对应字段(见 task.js checkAndClaimIllustratedRewards 注释)。
-    const all = [];
-    for (const listType of [LIST_TYPE.PLANT, LIST_TYPE.RANCH_ANIMAL]) {
-        try {
-            const reply = await claimAllRewards(listType);
-            all.push(
-                ...(Array.isArray(reply && reply.items) ? reply.items : []),
-                ...(Array.isArray(reply && reply.bonus_items) ? reply.bonus_items : []),
-            );
-        } catch { /* 单类失败不影响另一类 */ }
+    if (!tryBeginIllustratedClaim()) return { claimed: 0, items: [], gains: [], skipped: 'busy' };
+    try {
+        const { getBagCountMap, diffRewardGains } = require('./warehouse');
+        const before = await getBagCountMap();
+        const all = [];
+        for (const listType of [LIST_TYPE.PLANT, LIST_TYPE.RANCH_ANIMAL]) {
+            try {
+                const reply = await claimAllRewards(listType);
+                all.push(
+                    ...(Array.isArray(reply && reply.items) ? reply.items : []),
+                    ...(Array.isArray(reply && reply.bonus_items) ? reply.bonus_items : []),
+                );
+            } catch { /* 单类失败不影响另一类 */ }
+        }
+
+        // 以背包实际增量判定是否真的领到(回包可能只是回显)
+        const after = await getBagCountMap();
+        const gains = diffRewardGains(before, after, all);
+
+        if (gains.length > 0) {
+            log('图鉴', `领取成功 ${gains.length} 项(${gains.map(g => `${g.id}x${g.count}`).join('、')})`, {
+                module: 'task', event: 'illustrated_claim', result: 'ok', count: gains.length,
+            });
+        }
+        return { claimed: gains.length, items: all, gains };
+    } finally {
+        endIllustratedClaim();
     }
-    if (all.length > 0) {
-        log('图鉴', `领取成功, 共 ${all.length} 项奖励`, {
-            module: 'task', event: 'illustrated_claim', result: 'ok', count: all.length,
-        });
-    }
-    return { claimed: all.length, items: all };
 }
 
 /**
@@ -246,6 +279,8 @@ module.exports = {
     claimAllRewards,
     getIllustratedOverview,
     claimIllustratedRewards,
+    tryBeginIllustratedClaim,
+    endIllustratedClaim,
     getRanchWeightScore,
     claimRanchWeightScoreReward,
     claimAllRanchWeightScoreRewards,

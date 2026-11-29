@@ -71,6 +71,7 @@ const operations = {
     ranchRotation: 0,
     ranchTask: 0,
     ranchIllustrated: 0,
+    ranchWeightReward: 0,
     ranchBuilding: 0,
     ranchRegion: 0,
     ranchGrass: 0,

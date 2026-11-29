@@ -78,20 +78,6 @@ async function claimDailyReward(type, pointIds) {
     return types.ClaimDailyRewardReply.decode(replyBody);
 }
 
-async function getTicketBalanceFromBag() {
-    try {
-        const { getBag, getBagItems } = require('./warehouse');
-        const rep = await getBag();
-        const items = getBagItems(rep);
-        for (const it of (items || [])) {
-            if (toNum(it && it.id) === 1002) return Math.max(0, toNum(it && it.count));
-        }
-        return 0;
-    } catch {
-        return 0;
-    }
-}
-
 // ============ 任务分析 ============
 
 function formatTask(t, category = 'main') {
@@ -197,18 +183,25 @@ async function checkAndClaimActives(actives) {
     return { scanned, claimed, errors };
 }
 
-// ⭐ 2026-11-22 性能: 图鉴探测(2×getBag + 2×ClaimAllRewardsV2)原先跟着 farm tick
-//   每 20~25 秒打一遍且几乎永远空手(≈800 探测 RPC/h)。领奖是进度事件驱动的,
-//   60s 节流足够及时 —— 漏领一次下一分钟也能捡回来。
-const ILLUSTRATED_PROBE_INTERVAL_MS = 60 * 1000;
+// ⭐ 2026-11-22 性能: 图鉴探测原先跟着 farm tick 每 20~25 秒打一遍且几乎永远空手
+//   (≈800 探测 RPC/h)。领奖是进度事件驱动的, 60s 节流足够及时 —— 漏领一次下一分钟也能捡回来。
+// ⭐ 2026-11-29 再降频: 服务端对已领完的图鉴每次都回显同样的奖励(见下方注释),
+//   每轮实际是 2×getBag + 2×ClaimAllRewardsV2 + 重量分查询(含牧场场景切换),
+//   60s 一轮纯属空转 → 改为 10 分钟; 真有新奖励晚 10 分钟领到不影响任何收益。
+const ILLUSTRATED_PROBE_INTERVAL_MS = 10 * 60 * 1000;
 let lastIllustratedProbeAt = 0;
 
 async function checkAndClaimIllustratedRewards(force = false) {
     const nowMs = Date.now();
     if (!force && nowMs - lastIllustratedProbeAt < ILLUSTRATED_PROBE_INTERVAL_MS) return false;
+    const { claimAllRewards, tryBeginIllustratedClaim, endIllustratedClaim } = require('./illustrated');
+    // 与牧场巡检的 claimIllustratedRewards 互斥: 后到者跳过, 避免重复领/重复记
+    if (!tryBeginIllustratedClaim()) return false;
     lastIllustratedProbeAt = nowMs;
     try {
-        const beforeTicket = await getTicketBalanceFromBag();
+        // 领取前后背包快照: 用于判定回包奖励是否真的入账
+        const { getBagCountMap, diffRewardGains } = require('./warehouse');
+        let prevSnapshot = await getBagCountMap();
         // ⭐ 两类图鉴都要领(抓包: 领奖请求 #1 = 类别, 1=植物 / 101=牧场普通动物图鉴)
         //
         // ⚠ 2026-11-28 修正: 不能拿「单条目可领」当闸门!
@@ -217,58 +210,79 @@ async function checkAndClaimIllustratedRewards(force = false) {
         //   回包 items=1002×200 —— 这是**普通图鉴的总进度奖励**, 与单条目状态无关,
         //   列表接口也没有任何字段能表示它可领(只能靠服务端回包)。
         //   旧实现 "arr.some(可领) → 否则 continue" 因此把总奖励永久跳过。
-        //   现在每轮直接对两类各发一次(服务端无可领时回空), 原实现每轮的 2 次列表
-        //   查询正好省掉, 请求数不增; 且是串行 await, 不会抬高瞬时并发。
-        const { claimAllRewards } = require('./illustrated');
-        const allItems = [];
-        const claimedByType = { 1: 0, 101: 0 };
+        //   现在每轮直接对两类各发一次(无可领时服务端照样回显, 见下), 原实现每轮的
+        //   2 次列表查询正好省掉; 且是串行 await, 不会抬高瞬时并发。
+        const gotByType = { 1: [], 101: [] };
+        const gainsByType = { 1: [], 101: [] };
         for (const listType of [1, 101]) {
             try {
                 const reply = await claimAllRewards(listType);
-                const got = [
+                gotByType[listType] = [
                     ...(Array.isArray(reply && reply.items) ? reply.items : []),
                     ...(Array.isArray(reply && reply.bonus_items) ? reply.bonus_items : []),
                 ];
-                claimedByType[listType] = got.length;
-                allItems.push(...got);
             } catch { /* 单类失败不影响另一类 */ }
+            // 每类领完立刻取快照: 窗口只跨一次请求, 增量归因到具体类别也更准
+            if (gotByType[listType].length) {
+                const snap = await getBagCountMap();
+                gainsByType[listType] = diffRewardGains(prevSnapshot, snap, gotByType[listType]);
+                if (snap) prevSnapshot = snap;
+            }
         }
         // ⭐ 总奖励档位(巨大图鉴「重量分」分档奖励, 2026-11-22 抓包定案) ——
         //   与上面的单条目奖励完全独立: 每档一份(点券+物品), score 达标且未领时
         //   GetRanchWeightScoreV2 返回 claimable=1。查询是空 body 请求, 每轮都查不亏。
         let weightClaimedTiers = [];
+        let weightGains = [];
         try {
             const { claimAllRanchWeightScoreRewards } = require('./illustrated');
             const wr = await claimAllRanchWeightScoreRewards();
             weightClaimedTiers = wr.claimedTiers || [];
-            allItems.push(...(wr.items || []));
+            // 只有真的领了档位才再取一次快照(平时零档可领, 省一次 Bag 请求)
+            if (weightClaimedTiers.length) {
+                const snap = await getBagCountMap();
+                // ⚠ 档位奖励字段是 item_id(RanchWeightReward), diffRewardGains 已兼容
+                weightGains = diffRewardGains(prevSnapshot, snap, wr.items || []);
+            }
         } catch { /* 总奖励失败不影响单条目 */ }
-        const items = allItems;
-        // ⭐ 成功判定不能只看点券(2026-11-22): 牧场普通图鉴单条目奖励是收藏点(3003),
-        //   不涨点券 —— 旧判定 gainTicket>=200 让牧场图鉴领奖**永远静默**(领了也不记日志/统计)。
-        //   只要服务端返回了奖励条目就算成功。
-        if (!items.length) return false;
-        const afterTicket = await getTicketBalanceFromBag();
-        const gainTicket = Math.max(0, afterTicket - beforeTicket);
 
+        // ⭐ 2026-11-29 修正(线上: 图鉴早领完了, 日志仍每轮报"领取成功 2 项"):
+        //   服务端对已领完的图鉴**每次都会回显**奖励 —— 实测 ClaimAllRewardsV2 回包
+        //   恒为 2×1002×200(1/101 两类各一份总奖励), 而背包点券 95 秒内 0 增长。
+        //   回包非空 ≠ 领取成功: 只有背包里对应物品数量真的增加才算入账。
+        const gainMap = new Map();
+        for (const g of [...gainsByType[1], ...gainsByType[101], ...weightGains]) {
+            gainMap.set(g.id, (gainMap.get(g.id) || 0) + g.count);
+        }
+        const gains = [...gainMap].map(([id, count]) => ({ id, count }));
+        if (!gains.length) {
+            // 全是服务端回显(或无背包快照无法确认): 不写"领取成功"、不记统计
+            return false;
+        }
+
+        const gainTicket = toNum((gains.find(g => g.id === 1002) || {}).count);
+        const gainText = gains.map(g => `${g.id}x${g.count}`).join('、');
+        const ranchGained = gainsByType[101].length > 0;
         const weightNote = weightClaimedTiers.length ? `, 总奖励档${weightClaimedTiers.join('/')}` : '';
-        log('任务', `图鉴奖励领取成功 ${items.length} 项${gainTicket > 0 ? `, 点券+${gainTicket}` : ''}${claimedByType[101] > 0 ? `(含牧场图鉴 ${claimedByType[101]})` : ''}${weightNote}`, {
+        log('任务', `图鉴奖励领取成功 ${gains.length} 项(${gainText})${gainTicket > 0 ? `, 点券+${gainTicket}` : ''}${ranchGained ? `(含牧场图鉴 ${gotByType[101].length})` : ''}${weightNote}`, {
             module: 'task',
             event: '图鉴奖励',
             result: 'ok',
             scope: 'illustrated',
-            count: items.length,
+            count: gains.length,
         });
         taskClaimDoneDateKey = getDateKey();
         taskClaimLastAt = Date.now();
         recordOperation('taskClaim', 1);
         // 牧场普通图鉴单独计数, 便于观察 101 类的领取情况
-        if (claimedByType[101] > 0) recordOperation('ranchIllustrated', claimedByType[101]);
+        if (ranchGained) recordOperation('ranchIllustrated', gotByType[101].length);
         // 总奖励档位单独计数
         if (weightClaimedTiers.length) recordOperation('ranchWeightReward', weightClaimedTiers.length);
         return true;
     } catch {
         return false;
+    } finally {
+        endIllustratedClaim();
     }
 }
 
@@ -534,6 +548,7 @@ module.exports = {
     getTaskInfo,
     checkAndClaimTasks,
     checkAndClaimRanchTasks,
+    checkAndClaimIllustratedRewards,
     getRanchTaskView,
     initTaskSystem,
     cleanupTaskSystem,

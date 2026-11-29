@@ -50,6 +50,62 @@ async function getBag() {
     return types.BagReply.decode(replyBody);
 }
 
+/**
+ * 背包物品 id→count 快照
+ *
+ * 用途: 判断领奖回包里的奖励是否**真的入账**。
+ * ⚠ 2026-11-29 实测: 图鉴全部领完后, ClaimAllRewardsV2 仍然每次回显
+ *   2×1002×200(两类图鉴各一份总奖励), 但背包点券 95 秒内 0 增长
+ *   —— 回包非空 ≠ 领取成功, 只有背包数量增加才算。
+ *
+ * @returns {Promise<Map<number, number>|null>} 背包读取失败返回 null
+ */
+async function getBagCountMap() {
+    try {
+        const rep = await getBag();
+        const map = new Map();
+        for (const it of (getBagItems(rep) || [])) {
+            const id = toNum(it && it.id);
+            // ⚠ 同一物品 id 可能散在多个 uid 格子里(sellItems/autoUseBagItems 都按多格处理),
+            //   快照必须**累加**而不是覆盖, 否则 before/after 只看最后一格会漏判/误判增量。
+            map.set(id, (map.get(id) || 0) + toNum(it && it.count));
+        }
+        return map;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * 奖励条目的物品 id
+ * 图鉴单条目(corepb.Item)用 `id`; 巨大图鉴重量档(RanchWeightReward)用 `item_id`。
+ */
+function rewardItemId(item) {
+    if (!item) return 0;
+    return toNum(item.id !== undefined ? item.id : item.item_id);
+}
+
+/**
+ * 对比两次背包快照, 找出回包奖励里**真的入账**的物品(按 id 去重, delta>0)
+ * @param {Map<number,number>|null} before 领取前快照
+ * @param {Map<number,number>|null} after 领取后快照
+ * @param {Array} items 服务端回包里的奖励条目(id 或 item_id)
+ * @returns {Array<{id:number,count:number}>} 实际增加的数量; 快照缺失时返回空数组
+ */
+function diffRewardGains(before, after, items) {
+    if (!before || !after) return [];
+    const gains = [];
+    const seen = new Set();
+    for (const it of (Array.isArray(items) ? items : [])) {
+        const id = rewardItemId(it);
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const delta = toNum(after.get(id)) - toNum(before.get(id));
+        if (delta > 0) gains.push({ id, count: delta });
+    }
+    return gains;
+}
+
 function toSellItem(item) {
     const idNum = toNum(item && item.id);
     const countNum = toNum(item && item.count);
@@ -1211,6 +1267,8 @@ module.exports = {
     getSellBlockReason,
     getBagItemPrice,
     getBagItems,
+    getBagCountMap,
+    diffRewardGains,
     getBagSeeds,
     getContainerHoursFromBagItems,
     __privateWarehouseFns: {
