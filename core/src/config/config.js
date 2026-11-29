@@ -17,6 +17,7 @@ const DEFAULT_SYSTEM_CONFIG = {
     activityMengChong: true,
     activityMilkTea: true,      // 奶茶热销中(activityKey: milkTeaEnabled)
     activityMaple: true,        // 以薯换福(activityKey: mapleEnabled)
+    activityMuge: true,         // 牧歌初启(activityKey: mugeEnabled)
 };
 
 const CONFIG = {

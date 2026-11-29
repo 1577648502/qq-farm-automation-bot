@@ -9,7 +9,7 @@ if (parentPort && workerData && workerData.startupMode === 'code_refresh') {
     process.env.FARM_STARTUP_MODE = 'code_refresh';
 }
 const { getLevelExpProgress } = require('../config/gameConfig');
-const { getAutomation, getPreferredSeed, getConfigSnapshot, applyConfigSnapshot, getBuyBookConfig, getAutumnWishConfig, getHappyShareEnabled, getMilkTeaConfig, getActivityStatus, getAdGiftEnabled, getLimitedPackConfig, getCollectionEnabled, getMapleConfig } = require('../models/store');
+const { getAutomation, getPreferredSeed, getConfigSnapshot, applyConfigSnapshot, getBuyBookConfig, getAutumnWishConfig, getHappyShareEnabled, getMugeEnabled, getMilkTeaConfig, getActivityStatus, getAdGiftEnabled, getLimitedPackConfig, getCollectionEnabled, getMapleConfig } = require('../models/store');
 const { checkAndClaimEmails } = require('../services/email');
 const { getEmailDailyState } = require('../services/email');
 const { checkFarm, startFarmCheckLoop, stopFarmCheckLoop, refreshFarmCheckLoop, restartFertilizerBuyCheckTimer, getLandsDetail, getAvailableSeeds, buySeed, buyGrassSeed, runFarmOperation, runFertilizerByConfig, operateSingleLand } = require('../services/farm');
@@ -513,6 +513,8 @@ async function runHappyShare(reason = 'interval') {
  */
 async function runMuge(_reason = 'interval') {
     if (!canRunTasks()) return { skipped: true, reason: 'offline' };
+    if (!getMugeEnabled()) return { skipped: true, reason: 'disabled' };
+    if (!getActivityStatus().mugeEnabled) return { skipped: true, reason: '活动已在后台关闭' };
     if (!(await isActivityOpen('muge'))) return { skipped: true, reason: '活动未开放' };
     return require('../services/activity').claimMugeActivity({ verbose: false }).catch(() => null);
 }

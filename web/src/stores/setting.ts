@@ -122,6 +122,8 @@ export interface SettingsState {
   mapleSell: boolean
   mapleSellMinTier: number
   mapleAutoExchange: boolean
+  mapleExchangeRules: Array<{ slot: number, count: number }>
+  mugeEnabled: boolean
 }
 
 function createDefaultSettings(): SettingsState {
@@ -192,6 +194,8 @@ function createDefaultSettings(): SettingsState {
     mapleSell: true,
     mapleSellMinTier: 3,
     mapleAutoExchange: false,
+    mapleExchangeRules: [],
+    mugeEnabled: true,
   }
 }
 
@@ -370,6 +374,8 @@ export const useSettingStore = defineStore('setting', () => {
       settings.value.mapleSell = d.mapleSell ?? true
       settings.value.mapleSellMinTier = Number(d.mapleSellMinTier) || 3 // 缺省=只卖超高价
       settings.value.mapleAutoExchange = !!d.mapleAutoExchange
+      settings.value.mapleExchangeRules = Array.isArray(d.mapleExchangeRules) ? d.mapleExchangeRules : []
+      settings.value.mugeEnabled = (d as any).mugeEnabled ?? true
       settingsAccountId.value = normalizedAccountId
       return { ok: true }
     }
@@ -464,6 +470,10 @@ export const useSettingStore = defineStore('setting', () => {
         mapleSell: newSettings.mapleSell,
         mapleSellMinTier: Number(newSettings.mapleSellMinTier) || 3,
         mapleAutoExchange: newSettings.mapleAutoExchange,
+        // 兑换规则 —— 2026-11-29 修复: 后端能存但 payload 没带, 改了不生效
+        mapleExchangeRules: newSettings.mapleExchangeRules || [],
+        // 牧歌初启用户开关(与后台 /api/activities/status 的 mapleEnabled 同名约定一致)
+        mugeEnabled: newSettings.mugeEnabled,
       }
 
       if (!isCurrentSave())

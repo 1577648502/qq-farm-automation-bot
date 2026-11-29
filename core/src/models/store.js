@@ -309,6 +309,8 @@ const DEFAULT_ACCOUNT_CONFIG = {
     fireworkCount: 1,                 // 每日放几个(每个 经验+30)
     // ===== 快乐不独享(2026-09-24 新活动) =====
     happyShareEnabled: true,          // 每日自动领快乐值 + 领可领的档位奖励
+    // ===== 牧歌初启(2026-11-17 新活动) =====
+    mugeEnabled: true,                // 档位/助力/任务/分享奖励一键领取(另有活动时间窗闸门)
     // ===== 奶茶热销中(2026-10-15 新活动) =====
     milkTeaEnabled: true,             // 自动经营总开关
     milkTeaCashier: true,             // 自动领收银台收益(满载会暂停营业, 必须定时领)
@@ -688,6 +690,7 @@ function normalizeAccountConfig(input, fallback = accountFallbackConfig) {
     if (src.happyShareEnabled !== undefined && src.happyShareEnabled !== null) {
         cfg.happyShareEnabled = !!src.happyShareEnabled;
     }
+    if (src.mugeEnabled !== undefined && src.mugeEnabled !== null) cfg.mugeEnabled = !!src.mugeEnabled;
     if (src.milkTeaEnabled !== undefined && src.milkTeaEnabled !== null) cfg.milkTeaEnabled = !!src.milkTeaEnabled;
     if (src.milkTeaCashier !== undefined && src.milkTeaCashier !== null) cfg.milkTeaCashier = !!src.milkTeaCashier;
     if (src.milkTeaCraft !== undefined && src.milkTeaCraft !== null) cfg.milkTeaCraft = !!src.milkTeaCraft;
@@ -888,6 +891,8 @@ function loadGlobalConfig() {
                     //   → getActivityStatus 读 undefined → !== false → 变回 true
                     //   (用户反馈"关掉奶茶活动, 重启又出现了"就是这么来的)
                     activityMilkTea: data.systemConfig.activityMilkTea !== false,
+                    activityMaple: data.systemConfig.activityMaple !== false,
+                    activityMuge: data.systemConfig.activityMuge !== false,
                 };
             }
 
@@ -1002,6 +1007,7 @@ function getConfigSnapshot(accountId) {
         fireworkMode: cfg.fireworkMode === 'friend' ? 'friend' : 'self',
         fireworkCount: Math.max(0, Math.min(20, Number(cfg.fireworkCount) || 0)),
         happyShareEnabled: cfg.happyShareEnabled === undefined ? true : !!cfg.happyShareEnabled,
+        mugeEnabled: cfg.mugeEnabled === undefined ? true : !!cfg.mugeEnabled,
         milkTeaEnabled: cfg.milkTeaEnabled === undefined ? true : !!cfg.milkTeaEnabled,
         milkTeaCashier: cfg.milkTeaCashier === undefined ? true : !!cfg.milkTeaCashier,
         milkTeaCraft: cfg.milkTeaCraft === undefined ? true : !!cfg.milkTeaCraft,
@@ -1110,6 +1116,7 @@ const ACCOUNT_CONFIG_NORMALIZERS = {
     fireworkMode: (input) => (input === 'friend' ? 'friend' : 'self'),
     fireworkCount: clampInt(0, 20, 0),
     happyShareEnabled: asBool,
+    mugeEnabled: asBool,
     adGiftEnabled: asBool,
     sellGoldenFruit: asBool,
 
@@ -1201,6 +1208,24 @@ function applyConfigSnapshot(snapshot, options = {}) {
     // 自由文本: 空串也要能保存, 所以不共用数值归一化
     if (typeof cfg.milkTeaStoreName === 'string') next.milkTeaStoreName = cfg.milkTeaStoreName.slice(0, 20);
     if (typeof cfg.milkTeaEmployerGid === 'string') next.milkTeaEmployerGid = cfg.milkTeaEmployerGid.trim().slice(0, 32);
+
+    // 以薯换福 —— ⚠ 2026-11-29 修复: normalizeAccountConfig 里虽有同名字段处理,
+    //   但它只清洗"存量配置"; applyConfigSnapshot(保存入口)此前不认这 5 个字段,
+    //   保存请求带了也被静默丢弃(check-settings-fields.js exit=1, 与 ranchCubStrategy 同坑)。
+    if (cfg.mapleEnabled !== undefined && cfg.mapleEnabled !== null) next.mapleEnabled = !!cfg.mapleEnabled;
+    if (cfg.mapleSell !== undefined && cfg.mapleSell !== null) next.mapleSell = !!cfg.mapleSell;
+    if (cfg.mapleSellMinTier !== undefined && cfg.mapleSellMinTier !== null) {
+        // 档位门槛: 0/1=不限(1=普通不卖没意义, 归一成 0), 2=高价, 3=超高价
+        const t = Number(cfg.mapleSellMinTier) || 0;
+        next.mapleSellMinTier = t === 3 ? 3 : t === 2 ? 2 : 0;
+    }
+    if (cfg.mapleAutoExchange !== undefined && cfg.mapleAutoExchange !== null) next.mapleAutoExchange = !!cfg.mapleAutoExchange;
+    if (Array.isArray(cfg.mapleExchangeRules)) {
+        next.mapleExchangeRules = cfg.mapleExchangeRules
+            .map((r) => ({ slot: Number(r && r.slot) || 0, count: Math.max(1, Math.min(999, Number(r && r.count) || 1)) }))
+            .filter((r) => r.slot > 0)
+            .slice(0, 20);
+    }
 
     // 数组字段
     if (Array.isArray(cfg.plantBlacklist)) {
@@ -1708,6 +1733,8 @@ function setSystemConfig(config) {
         activityGongYiXiaoHongHua: config.activityGongYiXiaoHongHua !== false,
         activityMengChong: config.activityMengChong !== false,
         activityMilkTea: config.activityMilkTea !== false,
+        activityMaple: config.activityMaple !== false,
+        activityMuge: config.activityMuge !== false,
     };
     saveGlobalConfig();
     return { ...globalConfig.systemConfig };
@@ -1779,6 +1806,12 @@ function getHappyShareEnabled(accountId) {
     return cfg.happyShareEnabled === undefined ? true : !!cfg.happyShareEnabled;
 }
 
+/** 牧歌初启用户开关(2026-11-29 补; 后台总开关走 getActivityStatus().mugeEnabled) */
+function getMugeEnabled(accountId) {
+    const cfg = (typeof getConfigSnapshot === 'function' ? getConfigSnapshot(accountId) : (globalConfig.accountConfig || {})) || {};
+    return cfg.mugeEnabled === undefined ? true : !!cfg.mugeEnabled;
+}
+
 function getAdGiftEnabled(accountId) {
     const cfg = (typeof getConfigSnapshot === 'function' ? getConfigSnapshot(accountId) : (globalConfig.accountConfig || {})) || {};
     return cfg.adGiftEnabled === undefined ? true : !!cfg.adGiftEnabled;
@@ -1835,6 +1868,7 @@ function getActivityStatus() {
         mengChongEnabled: cfg.activityMengChong !== false,
         milkTeaEnabled: cfg.activityMilkTea !== false,
         mapleEnabled: cfg.activityMaple !== false,
+        mugeEnabled: cfg.activityMuge !== false,
     };
 }
 
@@ -1851,6 +1885,7 @@ module.exports = {
     getBuyBookConfig,
     getAutumnWishConfig,
     getHappyShareEnabled,
+    getMugeEnabled,
     getLimitedPackConfig,
     getCollectionEnabled,
     getMilkTeaConfig,

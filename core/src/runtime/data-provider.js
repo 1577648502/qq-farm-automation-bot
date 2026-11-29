@@ -250,6 +250,8 @@ function createDataProvider(options) {
                 fireworkMode: body.fireworkMode,
                 fireworkCount: body.fireworkCount,
                 happyShareEnabled: body.happyShareEnabled,
+                // 牧歌初启用户开关(2026-11-29 补; 命名约定同 mapleEnabled: 用户设置与后台活动开关同名分属两个接口)
+                mugeEnabled: body.mugeEnabled,
                 // 奶茶热销中
                 milkTeaEnabled: body.milkTeaEnabled,
                 milkTeaCashier: body.milkTeaCashier,

@@ -97,6 +97,8 @@ const EXPLICIT_HANDLED = new Set([
     'plantingStrategy', 'bagSeedPriority', 'bagSeedFallbackStrategy',
     'plantBlacklist', 'plantSeedExclude', 'knownFriendGids',
     'milkTeaStoreName', 'milkTeaEmployerGid', 'milkTeaHireGids',
+    // 以薯换福(2026-11-29 修复保存链路后走显式分支)
+    'mapleEnabled', 'mapleSell', 'mapleSellMinTier', 'mapleAutoExchange', 'mapleExchangeRules',
     'intervals', 'friendQuietHours', 'ui', 'automation',
     // 已下线功能: applyConfigSnapshot 里显式强制关闭, 不接受保存值
     'milkTeaAutoTask',

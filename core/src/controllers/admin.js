@@ -2405,6 +2405,9 @@ app.use('/api', (req, res, next) => {
             const happyShareEnabled = (id && typeof store.getHappyShareEnabled === 'function')
                 ? store.getHappyShareEnabled(id)
                 : true;
+            const mugeEnabled = (id && typeof store.getMugeEnabled === 'function')
+                ? store.getMugeEnabled(id)
+                : true;
             const autumnWish = (id && typeof store.getAutumnWishConfig === 'function')
                 ? store.getAutumnWishConfig(id)
                 : { wishEnabled: true, fireworkEnabled: false, fireworkMode: 'self', fireworkCount: 1 };
@@ -2475,6 +2478,8 @@ app.use('/api', (req, res, next) => {
                     fireworkCount: autumnWish.fireworkCount,
                     // 快乐不独享
                     happyShareEnabled,
+                    // 牧歌初启用户开关(后台总开关在 /api/activities/status 的 mugeEnabled)
+                    mugeEnabled,
                     // 奶茶热销中
                     milkTeaEnabled: milkTeaCfg.enabled,
                     milkTeaCashier: milkTeaCfg.cashier,
@@ -2649,8 +2654,8 @@ app.use('/api', (req, res, next) => {
     // 保存系统配置
     app.post('/api/admin/system-config', authRequired, adminRequired, (req, res) => {
         try {
-            const { serverUrl, clientVersion, platform, os, activityHeFeng, activityQingNiang, activityQianXing, activityYuLuoChengShi, activityGongYiXiaoHongHua, activityMengChong, activityMilkTea, activityMaple } = req.body || {};
-            const newConfig = { serverUrl, clientVersion, platform, os, activityHeFeng, activityQingNiang, activityQianXing, activityYuLuoChengShi, activityGongYiXiaoHongHua, activityMengChong, activityMilkTea, activityMaple };
+            const { serverUrl, clientVersion, platform, os, activityHeFeng, activityQingNiang, activityQianXing, activityYuLuoChengShi, activityGongYiXiaoHongHua, activityMengChong, activityMilkTea, activityMaple, activityMuge } = req.body || {};
+            const newConfig = { serverUrl, clientVersion, platform, os, activityHeFeng, activityQingNiang, activityQianXing, activityYuLuoChengShi, activityGongYiXiaoHongHua, activityMengChong, activityMilkTea, activityMaple, activityMuge };
             const saved = store.setSystemConfig(newConfig);
             updateRuntimeConfig(saved);
             const current = getRuntimeConfig();

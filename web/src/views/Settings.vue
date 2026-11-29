@@ -1198,6 +1198,8 @@ const localAutomationSettings = ref({
   mapleSell: true,
   mapleSellMinTier: 3,
   mapleAutoExchange: false,
+  mapleExchangeRules: [],
+  mugeEnabled: true,
   // 防封号(低调)模式
   stealthEnabled: false,
   stealthOnlineMinMinutes: 3,
@@ -1241,6 +1243,7 @@ const ACTIVITY_GATED_AUTOMATION: Record<string, string> = {
 }
 const isMilkTeaActivityGated = computed(() => activityStatus.value.milkTeaEnabled === false)
 const isMapleActivityGated = computed(() => activityStatus.value.mapleEnabled === false)
+const isMugeActivityGated = computed(() => activityStatus.value.mugeEnabled === false)
 
 function isAutomationGated(key: string): boolean {
   const flagKey = ACTIVITY_GATED_AUTOMATION[key]
@@ -1257,6 +1260,8 @@ function applyActivityGate() {
     localAutomationSettings.value.milkTeaEnabled = false
   if (activityStatus.value.mapleEnabled === false)
     localAutomationSettings.value.mapleEnabled = false
+  if (isMugeActivityGated.value)
+    localAutomationSettings.value.mugeEnabled = false
 
   const auto = localAutomationSettings.value.automation as any
   if (!auto)
@@ -1497,6 +1502,7 @@ async function fetchActivityStatus() {
         mengChongEnabled: res.data.mengChongEnabled !== false,
         milkTeaEnabled: res.data.milkTeaEnabled !== false,
         mapleEnabled: res.data.mapleEnabled !== false,
+        mugeEnabled: res.data.mugeEnabled !== false,
       }
       applyActivityGate()
     }
@@ -1558,6 +1564,7 @@ function syncLocalAutomationSettings(submitted?: any) {
     localAutomationSettings.value.mapleSell = settings.value.mapleSell ?? true
     localAutomationSettings.value.mapleSellMinTier = Number(settings.value.mapleSellMinTier) || 3
     localAutomationSettings.value.mapleAutoExchange = !!settings.value.mapleAutoExchange
+    localAutomationSettings.value.mugeEnabled = (settings.value as any).mugeEnabled ?? true
     localAutomationSettings.value.fertilizerBuyOrganicCount = settings.value.fertilizerBuyOrganicCount ?? 1
     localAutomationSettings.value.fertilizerBuyOrganicThresholdHours = settings.value.fertilizerBuyOrganicThresholdHours ?? 10
     localAutomationSettings.value.fertilizerBuyNormalCount = settings.value.fertilizerBuyNormalCount ?? 1
@@ -3447,6 +3454,20 @@ async function onBackupFileChange(ev: Event) {
               </div>
               <template #note>
                 手动领种子 / 卖薯 / 兑换都在左侧栏「以薯换福」页面。摊位卖出价由服务端结算（基础价 + 持有溢价），自己摊位卖出不限量。
+              </template>
+            </AutoTaskCard>
+
+            <!-- 牧歌初启: 这里只放开关; 查看进度/手动领取在左侧栏「牧歌初启」页面 -->
+            <AutoTaskCard
+              v-if="localAutomationSettings.mugeEnabled"
+              title="牧歌初启（11/17 – 11/30）"
+              desc="自动领档位 / 助力 / 任务 / 分享奖励（每 20 分钟自查一次，进度达标即领）；另有活动时间窗闸门，活动结束后自动停"
+            >
+              <template #switch>
+                <BaseSwitch v-model="localAutomationSettings.mugeEnabled" label="启用" />
+              </template>
+              <template #note>
+                进度与手动「一键领取」在左侧栏「牧歌初启」页面。
               </template>
             </AutoTaskCard>
 

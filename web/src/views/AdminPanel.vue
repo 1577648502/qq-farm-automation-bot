@@ -688,6 +688,7 @@ const localSystemConfig = ref({
   activityMengChong: true,
   activityMilkTea: true,
   activityMaple: true,
+  activityMuge: true,
 })
 
 // 运行时实际生效的值(服务端 getRuntimeConfig 返回), 与"已保存"分开显示,
@@ -709,6 +710,7 @@ const defaultSystemConfig = ref({
   activityMengChong: true,
   activityMilkTea: true,
   activityMaple: true,
+  activityMuge: true,
 })
 
 const activitySaving = ref(false)
@@ -725,6 +727,7 @@ async function handleSaveActivityConfig() {
       activityMengChong: localSystemConfig.value.activityMengChong,
       activityMilkTea: localSystemConfig.value.activityMilkTea,
       activityMaple: localSystemConfig.value.activityMaple,
+      activityMuge: localSystemConfig.value.activityMuge,
     })
     if (data?.ok) {
       showAlert('活动配置已保存，前端菜单已同步更新', 'primary')
@@ -750,6 +753,7 @@ async function handleResetActivityConfig() {
   localSystemConfig.value.activityMengChong = true
   localSystemConfig.value.activityMilkTea = true
   localSystemConfig.value.activityMaple = true
+  localSystemConfig.value.activityMuge = true
   await handleSaveActivityConfig()
 }
 
@@ -931,6 +935,7 @@ const enabledActivityCount = computed(() => [
   localSystemConfig.value.activityMengChong,
   localSystemConfig.value.activityMilkTea,
   localSystemConfig.value.activityMaple,
+  localSystemConfig.value.activityMuge,
 ].filter(Boolean).length)
 
 async function fetchQcbyAccountOptions() {
@@ -2008,6 +2013,20 @@ onMounted(() => {
                   </p>
                 </div>
                 <BaseSwitch v-model="localSystemConfig.activityMaple" />
+              </div>
+            </div>
+
+            <div class="border border-gray-200 rounded-lg p-4 dark:border-gray-700">
+              <div class="flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <h5 class="text-sm text-gray-900 font-medium dark:text-white">
+                    牧歌初启
+                  </h5>
+                  <p class="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">
+                    限时活动入口
+                  </p>
+                </div>
+                <BaseSwitch v-model="localSystemConfig.activityMuge" />
               </div>
             </div>
 

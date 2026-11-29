@@ -64,6 +64,7 @@ export const menuRoutes: MenuItem[] = [
     name: 'muge-activity',
     label: '牧歌初启',
     icon: 'i-carbon-music',
+    activityKey: 'mugeEnabled',
     component: () => import('@/views/MugeActivity.vue'),
   },
 
