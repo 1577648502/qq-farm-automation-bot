@@ -354,36 +354,23 @@ async function getTodayInfo() {
 
 // ===== 价格档位 (客户端静态配置 MapleMarketPriceTierConfig, 2026-11-27 解出) =====
 // 收购价字样全宇宙只有 3 种: 普通 / 高价 / 超高价(全部活动资产逐个 XOR 搜过, 没有第 4 种)。
-// 10-tier 表(当前生效版)已随仓库发布在 gameConfig/MapleMarketPriceTier.json;
-// 3-tier FinalPrice 表(80-235/236-395/396-550)是 UI 的「今日最终价」分档, 同样只有这 3 种字样。
-let maplePriceTierTable = null;
-try {
-    maplePriceTierTable = require('../gameConfig/MapleMarketPriceTier.json').tiers;
-    if (!Array.isArray(maplePriceTierTable) || !maplePriceTierTable.length) maplePriceTierTable = null;
-} catch { /* 表缺失时按价段兜底 */ }
+// 10-tier 数值表(当前生效版)随仓库发布在 gameConfig/MapleMarketPriceTier.json;
+// 3-tier FinalPrice 表(80-235/236-395/396-550)是 UI 的「今日最终价」分档 —— 字样跟它走(见 priceTierOf)。
+// 10-tier 表保留在仓库做档位数值参考, 不再参与字样判定(2026-11-30)。
 
 /**
  * 收购价 → 档位字样 (普通/高价/超高价)。
- * 优先查官方 10-tier 表(逐档命中: 表内普通段 100~400 与 FinalPrice 普通段 80~235 有重叠,
- * 以**官方表的 tier_id 最大命中行**为准 —— 同字样多行时取价格区间最贴近的); 表不可用按
- * FinalPrice 3 档兜底(80-235 普通 / 236-395 高价 / 396-550 超高价)。
+ * ⭐ 2026-11-30 修正(用户对照游戏 UI 抓出): 档位字样跟的是**官方 UI 的 3 档
+ *   FinalPrice 分位**(80-235 普通 / 236-395 高价 / 396-550 超高价), 不是 10-tier
+ *   数值表 —— 10-tier 表把 100~400 全标"普通", 但游戏 UI 在实卖价 358 时显示
+ *   「高价」(账号 3 实测: 基础160+存量198=358, 面板按 10-tier 显示"普通"与游戏不符)。
+ *   旧 ground truth「普通 167」在两套表下都判普通, 所以当时没暴露。
+ *   兜底才用 10-tier 表(表内 400+ 的"高价"段与 3 档映射在高价/超高价方向一致)。
  */
 function priceTierOf(price) {
     const p = Math.max(0, toInt(price) || 0);
     if (!p) return { tierName: '', tierId: 0 };
-    let hit = null;
-    if (maplePriceTierTable) {
-        for (const t of maplePriceTierTable) {
-            const lo = toInt(t && t.price_min) || 0;
-            const hi = toInt(t && t.price_max) || 0;
-            if (p >= lo && p <= hi) {
-                // 同字样多行(普通×3/高价×4/超高价×3): 保留区间最窄的(最贴近现价)
-                if (!hit || (hi - lo) < (toInt(hit.price_max) - toInt(hit.price_min))) hit = t;
-            }
-        }
-    }
-    if (hit) return { tierName: String(hit.tier_name || ''), tierId: toInt(hit.tier_id) || 0 };
-    // 兜底: 官方 UI 的「今日最终价」3 档分位(MapleMarketFinalPriceTierConfig)
+    // 官方 UI「今日最终价」3 档分位(MapleMarketFinalPriceTierConfig) —— 与游戏字样对齐
     if (p <= 235) return { tierName: '普通', tierId: 1 };
     if (p <= 395) return { tierName: '高价', tierId: 2 };
     return { tierName: '超高价', tierId: 3 };

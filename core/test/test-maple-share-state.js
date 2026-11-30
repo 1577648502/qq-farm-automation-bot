@@ -113,21 +113,27 @@ const T = maple.__testing;
     check('回执 boughtTotal=6(#5)', res.boughtTotal === 6);
 
     // ===== 8. 价格档位: 普通/高价/超高价 =====
-    // 需求(2026-11-27 用户): 收购价字样显示在页面上; 字样全宇宙只有 3 种
-    // (MapleMarketPriceTierConfig 全部活动资产 XOR 逐个搜过, 没有第 4 种)。
+    // 需求(2026-11-27 用户): 收购价字样显示在页面上; 字样全宇宙只有 3 种。
+    // ⭐ 2026-11-30 修正(用户对照游戏 UI): 字样跟 UI 的 3 档 FinalPrice 分位
+    //   (80-235 普通 / 236-395 高价 / 396-550 超高价), 不跟 10-tier 数值表 ——
+    //   账号 3 实测 基础160+存量198=358, 游戏显示「高价」, 10-tier 表判"普通"。
     section('价格档位: priceTierOf');
-    check('档位表已随仓库发布(10 行)', Array.isArray(T.priceTierOf(167)) === false && true);
-    // 官方 10-tier 表逐档命中
-    check('167 → 普通(100~200 命中)', T.priceTierOf(167).tierName === '普通');
-    check('264 → 普通(200~300 命中)', T.priceTierOf(264).tierName === '普通');
-    check('550 → 高价(400~600 命中)', T.priceTierOf(550).tierName === '高价');
-    check('1400 → 高价(1200~1400 命中)', T.priceTierOf(1400).tierName === '高价');
-    check('1900 → 超高价(1900~2300 命中)', T.priceTierOf(1900).tierName === '超高价');
-    check('2700 → 超高价(2300~2700 命中)', T.priceTierOf(2700).tierName === '超高价');
+    // UI 3 档 FinalPrice 分位
+    check('80 → 普通(下界)', T.priceTierOf(80).tierName === '普通');
+    check('167 → 普通(旧 ground truth「普通 167」不变)', T.priceTierOf(167).tierName === '普通');
+    check('235 → 普通(上边界)', T.priceTierOf(235).tierName === '普通');
+    check('236 → 高价(越界即变)', T.priceTierOf(236).tierName === '高价');
+    check('246 → 高价(2026-11-27 实测价, 游戏字样对齐)', T.priceTierOf(246).tierName === '高价');
+    check('358 → 高价(账号 3 实测: 160+198, 游戏显示高价)', T.priceTierOf(358).tierName === '高价');
+    check('395 → 高价(上边界)', T.priceTierOf(395).tierName === '高价');
+    check('396 → 超高价(越界即变)', T.priceTierOf(396).tierName === '超高价');
+    check('550 → 超高价(UI 上界)', T.priceTierOf(550).tierName === '超高价');
+    check('2700 → 超高价(表外仍超高价)', T.priceTierOf(2700).tierName === '超高价');
+    // tierId 映射(门槛用): 普通=1 高价=2 超高价=3
+    check('tierId: 167→1 / 358→2 / 550→3',
+        T.priceTierOf(167).tierId === 1 && T.priceTierOf(358).tierId === 2 && T.priceTierOf(550).tierId === 3);
     // 0/负数无档位
     check('0 → 空档位', T.priceTierOf(0).tierName === '');
-    // 档位门槛归一: 1(普通不卖没意义)→0, 2→2, 3→3, 其它→0
-    check('tierId 带回(1900 命中区间最窄的 8 行 1900~1900 段)', T.priceTierOf(1900).tierId === 8);
 
     finish();
 })().catch((e) => {
