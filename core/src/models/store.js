@@ -1822,7 +1822,8 @@ function getMapleConfig(accountId) {
     return {
         enabled: cfg.mapleEnabled === undefined ? true : !!cfg.mapleEnabled,
         sell: cfg.mapleSell === undefined ? true : !!cfg.mapleSell,
-        sellMinTier: Math.max(0, Math.min(3, Number(cfg.mapleSellMinTier) || 3)), // 缺省=只卖超高价(2026-11-27 用户定)
+        // ⭐ 2026-12-01: `|| 3` 会把显式设的 0(不限档位) 也吞成 3 —— 用 nullish 判断
+        sellMinTier: Math.max(0, Math.min(3, cfg.mapleSellMinTier === undefined || cfg.mapleSellMinTier === null ? 3 : Number(cfg.mapleSellMinTier) || 0)),
         autoExchange: !!cfg.mapleAutoExchange,
         exchangeRules: [...(cfg.mapleExchangeRules || [])],
     };

@@ -2503,7 +2503,8 @@ app.use('/api', (req, res, next) => {
                     // 以薯换福
                     mapleEnabled: mapleCfg.enabled,
                     mapleSell: mapleCfg.sell,
-                    mapleSellMinTier: Number(mapleCfg.sellMinTier) || 3,
+                    // ⭐ 2026-12-01: `|| 3` 会把显式设的 0(不限档位) 吞成 3 — nullish 判断
+                    mapleSellMinTier: (mapleCfg.sellMinTier === undefined || mapleCfg.sellMinTier === null) ? 3 : (Number(mapleCfg.sellMinTier) || 0),
                     mapleAutoExchange: !!mapleCfg.autoExchange,
                     mapleExchangeRules: mapleCfg.exchangeRules || [],
                     ui,
