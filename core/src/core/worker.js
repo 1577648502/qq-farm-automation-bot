@@ -2048,7 +2048,10 @@ async function handleApiCall(msg) {
                     ok: true,
                     service: dp.service,
                     method: dp.method,
-                    replyHex: Buffer.from(replyBody || []).toString('hex').slice(0, 4000),
+                    sentBodyHex: bodyBuf.toString('hex').slice(0, 200),
+                    sentBodyLen: bodyBuf.length,
+                    replyLen: replyBody ? replyBody.length : 0,
+                    replyHex: Buffer.from(replyBody || []).toString('hex').slice(0, 6000),
                     meta: meta || null,
                 };
                 break;
