@@ -730,8 +730,11 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
     const cur = await getState();
     if (!cur.ok) return { ok: false, reason: cur.reason || '查状态失败' };
     // 背包蜜薯(1032) = 游戏 UI「拥有蜜薯」同源; 读不到背包时退回 #130#6(至少别不动)
+    // ⭐ 2026-12-01 修: `> 0` 会把「读到了但为 0」也当读不到, 退回摊上存量(非 0)去卖
+    //   → 1034178 蜜薯不足, 每 20min 刷一遍 error(02:02 清仓后线上实锤)。
+    //   背包读到了(>=0)就以背包为准, 0 就是没有; 只有真读不到(-1)才退 #130#6。
     const bag = await getBagCounts();
-    const available = bag.potato > 0 ? bag.potato : cur.state.holding;
+    const available = bag.potato >= 0 ? bag.potato : cur.state.holding;
     if (available <= 0) return { ok: true, skipped: true, reason: '没有蜜薯可卖' };
     const want = toInt(count) > 0 ? Math.min(toInt(count), available) : available;
 
@@ -762,6 +765,12 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
         const payloadBytes = Buffer.concat([encodeVarintField(1, gid), encodeVarintField(2, remaining)]);
         const r = await op(CMD_SELL, CMD_SELL + FIELD_OFFSET, payloadBytes);
         if (!r.ok) {
+            // 1034178 蜜薯不足: 背包数与摊上存量读了旧值/服务端库存对不上时可能撞上,
+            // 不是持续性故障 —— 按「这批没得卖」收尾, 已卖掉的部分照常入账。
+            if (r.errorCode === 1034178 || /蜜薯不足/.test(r.reason || '')) {
+                if (soldTotal > 0) break;
+                return { ok: true, skipped: true, reason: '蜜薯不足(1034178), 无库存可卖', targetGid: gid };
+            }
             if (soldTotal > 0) break; // 已卖掉一部分, 剩下的下轮再说
             return { ok: false, reason: `卖蜜薯失败 ${r.reason}`, targetGid: gid };
         }
