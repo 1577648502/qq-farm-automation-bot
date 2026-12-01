@@ -373,6 +373,19 @@ function handleNotify(msg) {
                         const nextLevel = toNum(notify.basic.level);
                         if (Number.isFinite(nextLevel) && nextLevel > 0) userState.level = nextLevel;
                     }
+                    // ⭐ 牧场等级/经验同步(2026-12-01): ranch_level 在服务端是**异步结算**的
+                    //   —— 满经验后并不立刻跨级, 任务系统(「等级提升至N级」)已经先记上新等级,
+                    //   而 basic.ranch_level 停在旧值, 面板就出现「满条不升级」(线上 id1/id2 实锤)。
+                    //   服务端真正跨级时通过 BasicNotify 推新值, 这里必须跟进, 否则登录后
+                    //   userState.ranchLevel 永远停在旧快照。
+                    if (hasOwn(notify.basic, 'ranch_level')) {
+                        const nextRl = toNum(notify.basic.ranch_level);
+                        if (Number.isFinite(nextRl) && nextRl > 0) userState.ranchLevel = nextRl;
+                    }
+                    if (hasOwn(notify.basic, 'ranch_exp')) {
+                        const nextRe = toNum(notify.basic.ranch_exp);
+                        if (Number.isFinite(nextRe) && nextRe >= 0) userState.ranchExp = nextRe;
+                    }
                     let shouldUpdateGoldView = false;
                     if (hasOwn(notify.basic, 'gold')) {
                         const nextGold = toNum(notify.basic.gold);
