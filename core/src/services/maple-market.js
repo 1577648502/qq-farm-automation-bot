@@ -953,16 +953,26 @@ async function runAuto(cfg = {}, breaker = null) {
                     sellCtx.targetName = p.best.name;
                     sellCtx.stallBasePrice = p.best.basePrice;
                     sellCtx.stallHolding = p.best.holding;
-                } else if (minTierId > 0) {
-                    // 没有可卖的候选(全离线/额度0): 同样不卖, 别兜底砸自己摊
-                    out.sellSkipped = { reason: '没有可卖的候选摊位(全离线/额度0)', bestEffPrice: 0, bestTier: '' };
-                    return { ok: true, ...out };
+                } else {
+                    // ⭐ 2026-12-01: 好友摊探测全挂(best=null)。11-27 深夜官方给 cmd92/93 加了
+                    //   「凭店主分享卡片」校验(code=1034184 分享链接已失效)，bot 之间 20 条跨号
+                    //   探测全被拦 —— 旧日志语义「没有可卖的候选(全离线/额度0)」已不再成立，
+                    //   实际是**凭证断链**。此时若继续 hold 着不卖，蜜薯会在 24:00 被系统按
+                    //   基础价 80 金强制清仓，比按自己摊当日价卖亏得多。
+                    //   → 兜底改回卖自己摊(官方规则: 卖自己铺子不限量)，档位门槛只对
+                    //     「真实探测到的候选价」生效。日志写明兜底原因，恢复可探测后自动回到比价。
+                    out.sellSkipped = undefined;
+                    out.sellTarget = '好友摊不可达(1034184 分享凭证校验), 兜底卖自己摊';
+                    log('活动', `以薯换福: 好友摊探测全被拒(分享凭证校验), 本轮兜底卖自己摊`, {
+                        module: 'activity', event: '以薯换福', result: 'ok', trigger: 'interval',
+                    });
                 }
             } catch { /* 探测失败不挡卖, 走自己摊 */ }
             const r = await sellPotato(0, targetGid, sellCtx);
             if (!r.ok) {
                 if (breaker) breaker.failure();
-                return { ok: false, reason: r.reason };
+                // 诊断字段照带(兜底标记/探测结论), 别在失败分支丢掉
+                return { ok: false, reason: r.reason, ...out, sellTarget: out.sellTarget || targetNote || `自己摊(${r.targetName || ''})` };
             }
             if (!r.skipped) {
                 out.soldCount = r.soldCount || 0;
@@ -1025,7 +1035,13 @@ const SELL_TARGET_GIDS = [
  * (例: 北栕 99+165=264 > 哈哈 200)。
  * best null = 别的摊都不可卖(离线/额度0/重定向), 兜底卖自己摊。
  */
+let probeSellTargetsImpl = null; // 测试可注入(2026-12-01 兜底卖自己摊回归)
 async function probeSellTargets() {
+    if (probeSellTargetsImpl) return probeSellTargetsImpl();
+    return probeSellTargetsReal();
+}
+
+async function probeSellTargetsReal() {
     const myGid = toNum(getUserState().gid);
     const rows = [];
     for (const t of SELL_TARGET_GIDS) {
@@ -1225,5 +1241,7 @@ module.exports = {
         encodeExchangePayload,
         // 价格档位(2026-11-27): 普通/高价/超高价
         priceTierOf,
+        // 探测注入(2026-12-01 兜底卖自己摊回归)
+        setProbeSellTargetsImpl(fn) { probeSellTargetsImpl = fn; },
     },
 };

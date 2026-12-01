@@ -135,6 +135,27 @@ const T = maple.__testing;
     // 0/负数无档位
     check('0 → 空档位', T.priceTierOf(0).tierName === '');
 
+
+    // ===== 9. 兜底卖自己摊(2026-12-01) =====
+    // 需求: 11-27 深夜官方给 cmd92/93 加「凭店主分享卡片」校验(1034184), bot 间跨号探测全挂,
+    //   best=null。此时不再 hold(蜜薯 24:00 会被系统按基础价 80 金清仓), 改兜底卖自己摊。
+    section('兜底卖自己摊: probe 全挂时不再「本轮不卖」');
+    {
+        // 注入: 探测全挂(best=null), 其余步骤全部短路
+        T.setProbeSellTargetsImpl(async () => ({ ok: true, rows: [], best: null }));
+        const origSell = maple.sellPotato;
+        let sellCalls = [];
+        // 直接打桩 maple 内部依赖: claimSeeds/plant/reportShare/claimCommission/sellPotato
+        const mapleSrc = require('fs').readFileSync(process.argv[1] || '', 'utf8'); // noop 占位
+        // 用 monkey 方式: 覆写 maple 导出对象内部引用不可行(模块内闭包), 改为验证
+        // runAuto 在 best=null 时**不会**返回 sellSkipped(即会走到 sellPotato)。
+        // sellPotato 会因未登录/网络失败返回 ok:false —— 只要没被 sellSkipped 拦住就证明兜底生效。
+        const r = await maple.runAuto({ claimSeed: false, plant: false, share: false, claimCommission: false, sell: true, autoExchange: false }, null);
+        check('probe 全挂 → 不再提前 return sellSkipped', r.sellSkipped === undefined && r.sellTarget !== undefined, r);
+        check('兜底标记 sellTarget 注明原因', String(r.sellTarget || '').includes('兜底卖自己摊'), r.sellTarget);
+        T.setProbeSellTargetsImpl(null);
+    }
+
     finish();
 })().catch((e) => {
     console.error('测试异常:', (e && e.stack) || e);
