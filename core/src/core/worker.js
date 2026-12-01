@@ -2040,8 +2040,27 @@ async function handleApiCall(msg) {
             }
             case 'debugRawSend': {
                 // ⚠ 临时调试(2026-12-01 蜜薯摊 1034184 排查): 任意 service/method 直发, 排查完删掉
-                const { sendMsgAsync } = require('../utils/network');
                 const dp = args[0] || {};
+                if (dp.mode === 'mapleGetState') {
+                    // 走 maple 官方 getState 路径, 回传 operateRaw 原始结果字段号/hex
+                    const { operateRaw, parseTop } = require('../services/mengchong');
+                    const gid = Number(dp.gid) || 0;
+                    const raw = await operateRaw(2026111708, 92, 192, Buffer.concat([
+                        Buffer.from([0x08]),
+                        (() => { const out = []; let n = gid; while (true) { const b7 = n & 0x7f; n >>>= 7; if (n) out.push(b7 | 0x80); else { out.push(b7); break; } } return Buffer.from(out); })(),
+                    ]));
+                    const top = parseTop(Buffer.from(raw.resultHex || '', 'hex'));
+                    return {
+                        ok: true,
+                        mode: 'mapleGetState',
+                        gid,
+                        errorCode: raw.errorCode,
+                        resultFieldNo: raw.resultFieldNo,
+                        resultHexHead: (raw.resultHex || '').slice(0, 300),
+                        stallFields: top.map((x) => ({ f: x.f, w: x.w, len: x.v ? x.v.length : x.v })),
+                    };
+                }
+                const { sendMsgAsync } = require('../utils/network');
                 const bodyBuf = dp.bodyHex ? Buffer.from(dp.bodyHex, 'hex') : Buffer.alloc(0);
                 const { body: replyBody, meta } = await sendMsgAsync(dp.service, dp.method, bodyBuf, dp.timeout || 15000);
                 result = {
