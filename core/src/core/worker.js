@@ -2038,6 +2038,21 @@ async function handleApiCall(msg) {
                 result = await mapleMarket.getFriendStall(po.gid);
                 break;
             }
+            case 'debugRawSend': {
+                // ⚠ 临时调试(2026-12-01 蜜薯摊 1034184 排查): 任意 service/method 直发, 排查完删掉
+                const { sendMsgAsync } = require('../utils/network');
+                const dp = args[0] || {};
+                const bodyBuf = dp.bodyHex ? Buffer.from(dp.bodyHex, 'hex') : Buffer.alloc(0);
+                const { body: replyBody, meta } = await sendMsgAsync(dp.service, dp.method, bodyBuf, dp.timeout || 15000);
+                result = {
+                    ok: true,
+                    service: dp.service,
+                    method: dp.method,
+                    replyHex: Buffer.from(replyBody || []).toString('hex').slice(0, 4000),
+                    meta: meta || null,
+                };
+                break;
+            }
             case 'probeMapleShopGroup': {
                 // 探测子活动组(gid 组号)的 Operate cmd+100, 用于找回兑换商品 itemId
                 const sg = args[0] || {};

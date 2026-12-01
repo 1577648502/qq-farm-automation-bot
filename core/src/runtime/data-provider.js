@@ -562,6 +562,8 @@ function createDataProvider(options) {
         runMapleAuto: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'runMapleAuto', {}),
         probeMapleStalls: (accountRef, opts) => callWorkerApi(resolveAccountRefId(accountRef), 'probeMapleStalls', opts || {}),
         probeMapleStall: (accountRef, opts) => callWorkerApi(resolveAccountRefId(accountRef), 'probeMapleStall', opts || {}),
+        // ⚠ 临时调试(2026-12-01): 透传任意 RPC, 排查完删掉
+        debugWorkerRpc: (accountRef, opts) => callWorkerApi(resolveAccountRefId(accountRef), 'debugRawSend', opts || {}),
         probeMapleShopGroup: (accountRef, opts) => callWorkerApi(resolveAccountRefId(accountRef), 'probeMapleShopGroup', opts || {}),
         getMilkTeaWork: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getMilkTeaWork'),
         claimMilkTeaCashier: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'claimMilkTeaCashier'),

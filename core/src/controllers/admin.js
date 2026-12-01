@@ -3539,6 +3539,14 @@ app.use('/api', (req, res, next) => {
             catch (e) { res.json({ ok: false, error: e.message }); }
         });
     };
+    // ⚠ 临时调试路由(2026-12-01 蜜薯摊 1034184 排查): 任意 RPC 直发, 排查完删掉
+    app.post('/api/debug/rpc', async (req, res) => {
+        const id = getAccId(req);
+        if (!id) return res.status(400).json({ ok: false, error: '缺少账号 ID' });
+        if (!checkAccountAccess(req, id)) return res.status(403).json({ ok: false, error: '无权访问此账号' });
+        try { res.json({ ok: true, data: await provider.debugWorkerRpc(id, req.body || {}) }); }
+        catch (e) { res.json({ ok: false, error: e.message }); }
+    });
     mapleRoute('get', '/api/activity/maple', (id) => provider.getMapleOverview(id));
     mapleRoute('get', '/api/activity/maple/stalls', (id) => provider.probeMapleStalls(id, {}));
     app.get('/api/activity/maple/stall/:gid', async (req, res) => {
