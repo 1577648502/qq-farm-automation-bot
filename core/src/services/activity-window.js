@@ -185,10 +185,37 @@ async function refresh(force = false) {
     return inflight;
 }
 
+/** 已提示过「已结束/未开始」的活动(跨重启持久化, 否则每次重启 5 账号 × N 活动各刷一遍) */
+let announcedPath = null;
+function loadAnnounced() {
+    if (announcedPath !== null) return lastState;
+    announcedPath = null;
+    try {
+        const { getDataFile } = require('../config/runtime-paths');
+        announcedPath = getDataFile('activity-window-announced.json');
+        const saved = JSON.parse(require('node:fs').readFileSync(announcedPath, 'utf8'));
+        if (saved && typeof saved === 'object') {
+            for (const [k, v] of Object.entries(saved)) lastState.set(k, String(v));
+        }
+    } catch { /* 无文件/坏文件 → 从空开始 */ }
+    return lastState;
+}
+function saveAnnounced() {
+    if (!announcedPath) return;
+    try {
+        require('node:fs').writeFileSync(announcedPath, JSON.stringify(Object.fromEntries(lastState)), 'utf8');
+    } catch { /* 落盘失败不影响判定 */ }
+}
+
 function logTransition(key, def, r) {
+    loadAnnounced();
     const prev = lastState.get(key);
     if (prev === r.state) return;
     lastState.set(key, r.state);
+    if (r.state === 'ended' || r.state === 'not_started') {
+        // 终态(已结束/未开始)提示一次就够, 落盘记住 —— 重启/重登不再刷屏(2026-12-01 用户要求静默)
+        saveAnnounced();
+    }
 
     if (r.state === 'active') {
         // 首次就是进行中不刷日志(默认就在跑); 只在"从关闭恢复"时提示上线
