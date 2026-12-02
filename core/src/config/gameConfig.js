@@ -684,6 +684,10 @@ function getPlantByFruitId(fruitId) {
     const configured = fruitToPlant.get(id);
     if (configured) return configured;
 
+    // 黄金·红薯等变异果实: 官方两头都不收录, 公式反查也失效 → 专用映射(2026-12-02)
+    const golden = GOLDEN_VARIANT_FRUIT_TO_PLANT.get(id);
+    if (golden) return golden;
+
     const fallback = getFallbackPlantByFruitId(id);
     if (fallback) fruitToPlant.set(id, fallback);
     return fallback;
@@ -772,6 +776,14 @@ const ACTIVITY_ITEM_FALLBACK = new Map([
     //   getItemImageById(40307) 靠 getFallbackPlantByFruitId(要求 type=6)反查到种子图。
     [20307, { id: 20307, name: '红薯种子', type: 5, asset_name: 'Crop_307' }],
     [40307, { id: 40307, name: '红薯', type: 6, asset_name: 'Crop_307' }],
+    // ⭐ 2026-12-02: 黄金·红薯(1040307) —— 红薯变异收获的黄金果实(变异枚举5=黄金_天工),
+    //   官方 ItemInfo/Plant.json 都不收录(红薯本身 40307 也是 fallback 补的),
+    //   旧配置下 getItemById(1040307)=undefined → isFruitItemId=false → 自动出售按
+    //   「不是果实」整批拦下, 账号1 实测积压 1360 个(8 格)不卖。名字按官方黄金系列
+    //   「黄金·芦苇」命名风格补齐; 图片复用红薯的 Crop_307。
+    //   果实->植物反查: getFallbackPlantByFruitId 的 seedId=id-20000 公式对 1040307
+    //   算不出 20307, 单独加 GOLDEN_VARIANT_FRUIT_TO_PLANT 映射。
+    [1040307, { id: 1040307, name: '黄金·红薯', type: 6, asset_name: 'Crop_307' }],
     // 以薯换福货币/兑换商品(ItemInfo 不收录; 图片已从 bundle 提取进 seed_images_named/)
     [1032, { id: 1032, name: '蜜薯', type: 2 }],
     [1033, { id: 1033, name: '福气币', type: 2 }],
@@ -851,6 +863,14 @@ const ACTIVITY_PLANT_FALLBACK = new Map([
         size: 1,
         fruit: { id: 40307, count: 1 },
     }],
+]);
+
+// ⭐ 2026-12-02: 黄金·红薯果实(1040307) -> 红薯植物(1020307) 的专用反查。
+//   getFallbackPlantByFruitId 的公式 seedId = fruitId - 20000 对 1040307 失效
+//   (1040307-20000=1020307 ≠ 种子 20307), 而黄金系列其它果实(黄金·芦苇 1045995 等)
+//   官方 Plant.json 都有正经条目, 只有黄金·红薯两头都缺 —— 加一张极小映射表兜住。
+const GOLDEN_VARIANT_FRUIT_TO_PLANT = new Map([
+    [1040307, ACTIVITY_PLANT_FALLBACK.get(1020307)],
 ]);
 
 /**
