@@ -149,8 +149,13 @@ async function sellItems(items, opts = {}) {
     };
 
     // 默认只允许农场果实(防误卖); 牧场产物走 skipFarmFilter
+    // ⭐ 2026-12-02: 无价无 show 的活动果实(青梅/森野系列, 见 AUTO_SELLABLE_ACTIVITY_FRUIT_IDS)
+    //   isSellableItem 会拦「无出售价格」— sellAllFruits 已按白名单放行过一次,
+    //   这里再拦会让批量整包失败退化成逐个重试(每个又被拦) → 白名单条目在两处都放行。
     const payload = (items || [])
-        .filter(it => opts.skipFarmFilter ? toNum(it && it.id) > 0 : isSellableItem(it))
+        .filter(it => opts.skipFarmFilter
+            ? toNum(it && it.id) > 0
+            : (isSellableItem(it) || (AUTO_SELLABLE_ACTIVITY_FRUIT_IDS.has(toNum(it && it.id)) && toNum(it && it.uid) > 0)))
         .map(clamp)
         .filter(it => toNum(it && it.count) > 0)
         .map(toSellItem);
@@ -972,6 +977,22 @@ async function getRanchBagTabs() {
 // 收获的牧草必须留在背包等 autoFeedMachine 优先灌入, 绝不能被 sellAllFruits 当果实卖掉。
 const SELL_EXCLUDED_ITEM_IDS = new Set([7001]);
 
+// 活动果实自动出售白名单(2026-12-02): ItemInfo price=0 且背包格子无 #100.show.sell,
+// 旧价格预判会把它们全部拦下; 官方客户端不做价格预判直接卖(抓包 161222 实证)。
+// 官方 ItemInfo/Plant 收录后价格兜底走原路径, 这个白名单只补「两头都没价」的洞。
+const AUTO_SELLABLE_ACTIVITY_FRUIT_IDS = new Set([
+    40307,    // 红薯(以薯换福)
+    41221,    // 青梅(秋祈良愿)
+    40525,    // 森野甜莓
+    40526,    // 森野白桃
+    40527,    // 森野甜橙
+    40528,    // 森野红柚
+    40529,    // 森野芭乐
+    40021,    // 森野可可豆
+    41435,    // 森野柿子
+    49005,    // 森野黄金芽
+]);
+
 /**
  * 检查并出售所有果实
  */
@@ -1048,7 +1069,13 @@ async function sellAllFruits() {
             }
             // 勾了"连黄金果实一起卖"时, 黄金果实自身的品质变异不再拦它
             const allowGolden = goldenItem && sellGolden;
-            if ((!hasQualityMutant || allowGolden) && isSellableItem(item) && count > 0) {
+            // ⭐ 2026-12-02: 活动果实(青梅/森野系列/红薯等) ItemInfo price=0 且背包格子
+            //   连 #100.show.sell 都没有(线上实测 3 号青梅 9723 个 priceId=0) →
+            //   isSellableItem 判「无出售价格」整批拦下。官方客户端根本不做价格预判
+            //   (抓包 161222: 青梅/森野/红薯全混一批直接卖, 全带 uid, 服务端按类型结算金币/金豆豆)
+            //   → 这类格子直接放行, 实卖价以服务端结算为准。
+            const sellable = isSellableItem(item) || (AUTO_SELLABLE_ACTIVITY_FRUIT_IDS.has(id) && toNum(item.uid) > 0);
+            if ((!hasQualityMutant || allowGolden) && sellable && count > 0) {
                 toSell.push(item);
                 const suffix = (item.mutant_types && item.mutant_types.length > 0) ? '(变异)' : '';
                 names.push(`${getFruitName(id)}x${count}${suffix}${goldenItem ? '[黄金]' : ''}`);
