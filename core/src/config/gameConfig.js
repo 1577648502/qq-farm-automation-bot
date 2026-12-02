@@ -779,11 +779,14 @@ const ACTIVITY_ITEM_FALLBACK = new Map([
     // ⭐ 2026-12-02: 黄金·红薯(1040307) —— 红薯变异收获的黄金果实(变异枚举5=黄金_天工),
     //   官方 ItemInfo/Plant.json 都不收录(红薯本身 40307 也是 fallback 补的),
     //   旧配置下 getItemById(1040307)=undefined → isFruitItemId=false → 自动出售按
-    //   「不是果实」整批拦下, 账号1 实测积压 1360 个(8 格)不卖。名字按官方黄金系列
-    //   「黄金·芦苇」命名风格补齐; 图片复用红薯的 Crop_307。
+    //   「不是果实」整批拦下, 账号1 实测积压 1360 个(8 格)不卖。
+    //   ⚠ type=17: 官方黄金系列 82 条全部 type=17(黄金果实卖金豆豆, price_id=1005),
+    //     sellAllFruits 只放行 type 6/17 —— 用 6 会被跳过。价格按系列惯例 6 金豆
+    //     (中位数, 官方表 1~60); 价格仅作 sellBlockReason 放行依据, 实卖价以服务端结算为准。
+    //   名字按官方黄金系列「黄金·芦苇」命名风格补齐; 图片复用红薯的 Crop_307。
     //   果实->植物反查: getFallbackPlantByFruitId 的 seedId=id-20000 公式对 1040307
     //   算不出 20307, 单独加 GOLDEN_VARIANT_FRUIT_TO_PLANT 映射。
-    [1040307, { id: 1040307, name: '黄金·红薯', type: 6, asset_name: 'Crop_307' }],
+    [1040307, { id: 1040307, name: '黄金·红薯', type: 17, price: 6, price_id: 1005, asset_name: 'Crop_307' }],
     // 以薯换福货币/兑换商品(ItemInfo 不收录; 图片已从 bundle 提取进 seed_images_named/)
     [1032, { id: 1032, name: '蜜薯', type: 2 }],
     [1033, { id: 1033, name: '福气币', type: 2 }],
