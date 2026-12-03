@@ -790,7 +790,10 @@ const ACTIVITY_ITEM_FALLBACK = new Map([
     // 以薯换福货币/兑换商品(ItemInfo 不收录; 图片已从 bundle 提取进 seed_images_named/)
     [1032, { id: 1032, name: '蜜薯', type: 2 }],
     [1033, { id: 1033, name: '福气币', type: 2 }],
-    [101627, { id: 101627, name: '福气金豆礼包', type: 11 }],
+    // ⭐ 2026-12-03: can_use:1 必须显式写 — isGiftPackItemId 要求 type∈{11,33} && can_use===1,
+    //   缺 can_use 会被判「不是礼包」→ 不进背包可用分组(面板看不到)+ autoOpenGiftPacks 不自动开
+    //   (线上实测 3 号积压 11 个没开, /api/bag/use 实开 11 个成功)
+    [101627, { id: 101627, name: '福气金豆礼包', type: 11, can_use: 1 }],
     [204013, { id: 204013, name: '七彩花弦', type: 10 }],
     // 森野系列种子(奶茶热销中)
     [20525, { id: 20525, name: '森野甜莓种子', type: 5 }],
