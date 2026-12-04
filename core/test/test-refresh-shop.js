@@ -59,12 +59,12 @@ function buyReply(itemId, count, costId, cost) {
     })).finish();
 }
 
-function infoReply(round, goods, options, nextReset = 1796572800, adUnit = 10002) {
+function infoReply(round, goods, options, nextReset = 1796572800, adUnit = 10002, usedRefresh = 0) {
     return types.RefreshShopInfoReply.encode(types.RefreshShopInfoReply.create({
         round,
         goods_list: goods,
         refresh_options: options,
-        reset: { next_reset_time: nextReset },
+        reset: { next_reset_time: nextReset, used_refresh: usedRefresh },
         ad_unit_id: adUnit,
     })).finish();
 }
@@ -171,7 +171,7 @@ const buyHexes = () => calls.filter((c) => c.method === 'RefreshShopBuy').map((c
                 // 第 2 轮: 1 格金币(菖蒲×6) + 1 格钻石(琉璃宝荷×1 12 钻)
                 return {
                     body: infoReply(2, [
-                        { slot: 1, item_id: 21134, remain: 6, count: 6, price_id: GOLD, price: 240000 },
+                        { slot: 1, item_id: 21134, remain: 6, count: 6, price_id: GOLD, price: 40000 },
                         { slot: 2, item_id: 21032, remain: 1, count: 1, price_id: DIAMOND, price: 12, discount: '7.5' },
                     ], OPT_AD_USED),
                 };
@@ -229,7 +229,7 @@ const buyHexes = () => calls.filter((c) => c.method === 'RefreshShopBuy').map((c
                 const second = calls.filter((c) => c.method === 'RefreshShopInfo').length > 1;
                 return {
                     body: infoReply(second ? 2 : 1, [
-                        { slot: 1, item_id: 21134, remain: 6, count: 6, price_id: GOLD, price: 240000 },
+                        { slot: 1, item_id: 21134, remain: 6, count: 6, price_id: GOLD, price: 40000 },
                     ], second ? OPT_AD_USED : OPT_AD_FRESH),
                 };
             }
@@ -296,7 +296,7 @@ const buyHexes = () => calls.filter((c) => c.method === 'RefreshShopBuy').map((c
         calls.length = 0;
         handler = (service, method, body) => {
             if (method === 'RefreshShopInfo') {
-                return { body: infoReply(1, [{ slot: 1, item_id: 21134, remain: 1, count: 1, price_id: GOLD, price: 240000 }], []) };
+                return { body: infoReply(1, [{ slot: 1, item_id: 21134, remain: 1, count: 1, price_id: GOLD, price: 40000 }], []) };
             }
             if (method === 'RefreshShopBuy') {
                 const req = types.RefreshShopBuyRequest.decode(body);
@@ -330,6 +330,21 @@ const buyHexes = () => calls.filter((c) => c.method === 'RefreshShopBuy').map((c
         check('配置读取正确', JSON.stringify(store.getRefreshShopConfig(ACC)) === JSON.stringify({
             enabled: true, buyWithDiamond: false, adRefresh: true, maxGoldPerSlot: 500000, maxRounds: 2,
         }), store.getRefreshShopConfig(ACC));
+
+        // 单格上限按**总价**算(回包 #5 是单价): 40000×6=240000 应被 100000 拦住
+        calls.length = 0;
+        store.applyConfigSnapshot({ refreshShopMaxGoldPerSlot: 100000 }, { accountId: ACC, persist: false });
+        handler = (service, method) => {
+            if (method === 'RefreshShopInfo') {
+                return { body: infoReply(1, [{ slot: 1, item_id: 21134, remain: 6, count: 6, price_id: GOLD, price: 40000 }], OPT_AD_USED) };
+            }
+            return { body: Buffer.alloc(0) };
+        };
+        const bud = await rs.runRefreshShop({ reason: 'test', force: true });
+        check('单格总价 240000 超 100000 → over_budget',
+            bud.skippedSlots.some((s) => s.reason === 'over_budget' && s.price === 240000), bud.skippedSlots);
+        check('一格没买', bud.bought.length === 0, bud.bought.length);
+        store.applyConfigSnapshot({ refreshShopMaxGoldPerSlot: 0 }, { accountId: ACC, persist: false });
     }
 
     section('11. 线上三坑: 缺 remain=售罄 / 1004017 记没了 / RequestAd 解析失败也算次数已扣');
@@ -374,21 +389,55 @@ const buyHexes = () => calls.filter((c) => c.method === 'RefreshShopBuy').map((c
             return { body: Buffer.alloc(0) };
         };
         const rq = await rs.runRefreshShop({ reason: 'test' });
-        check('解析失败也算本周次数已扣', rs.__internal.readState(ACC).adRefreshUsed === true, rs.__internal.readState(ACC).adRefreshUsed);
-        check('结果里带 assumedUsed', rq.refreshed && rq.refreshed.assumedUsed === true, rq.refreshed);
-        // 服务端已经把次数扣了 → 重查时 used=1, 就算还能买别的格也不该再发 RequestAd
+        // 12-04 线上: RequestAd 解析失败那次**没扣次数**(之后仍 used_refresh=0, 还能重新请求)
+        const stq = rs.__internal.readState(ACC);
+        check('解析失败不记 adRefreshUsed', stq.adRefreshUsed === false, stq.adRefreshUsed);
+        check('但计次数防死循环(adRequestCount=1)', stq.adRequestCount === 1, stq.adRequestCount);
+        check('结果 stage=request', rq.refreshed && rq.refreshed.stage === 'request', rq.refreshed);
+
+        // 服务端已记 used_refresh=1(广告上报被接受) → 就算 option.used 还是 0 也不能再 RequestAd
         calls.length = 0;
         handler = (service, method) => {
             if (method === 'RefreshShopInfo') {
-                return { body: infoReply(2, [{ slot: 1, item_id: 20108, remain: 12, count: 12, price_id: GOLD, price: 20000 }], OPT_AD_USED) };
+                return { body: infoReply(2, [{ slot: 1, item_id: 20108, remain: 12, count: 12, price_id: GOLD, price: 20000 }], OPT_AD_FRESH, 1796572800, 10002, 1) };
             }
             return { body: buyReply(20108, 12, GOLD, 20000) };
         };
-        // 把本地标记抹掉, 只让服务端状态(used=1)来拦 —— 本地标记丢了也不能重发 RequestAd
-        rs.__internal.writeState(ACC, { ...rs.__internal.readState(ACC), adRefreshUsed: false });
         const g3 = await rs.runRefreshShop({ reason: 'interval', force: true });
-        check('下一轮不再发 RequestAd(服务端 used=1 就够拦)', countCalls('RequestAd') === 0, calls.map((c) => c.method));
+        check('used_refresh=1 → 不再发 RequestAd(option.used 还是 0)', countCalls('RequestAd') === 0, calls.map((c) => c.method));
         check('但仍会把新轮金币位买掉', g3.bought.length === 1, g3.bought);
+
+        // ④ 上报被接受(result=1)但商店没换货 —— 12-04 线上真相
+        resetState();
+        calls.length = 0;
+        const adStub2 = stubAd();
+        handler = (service, method, body) => {
+            const ad = adStub2(service, method, body);
+            if (ad) return ad;
+            if (method === 'RefreshShopInfo') {
+                // 轮次永远是 1(服务端没换货), 但 used_refresh 在报完之后变 1
+                const reported = calls.some((c) => c.method === 'ReportAd');
+                return {
+                    body: infoReply(1, [{ slot: 1, item_id: 21134, remain: 6, count: 6, price_id: GOLD, price: 40000 }],
+                        OPT_AD_FRESH, 1796572800, 10002, reported ? 1 : 0),
+                };
+            }
+            if (method === 'RefreshShopBuy') {
+                const req = types.RefreshShopBuyRequest.decode(body);
+                return { body: buyReply(21134, req.count, GOLD, 240000) };
+            }
+            return { body: Buffer.alloc(0) };
+        };
+        const nr = await rs.runRefreshShop({ reason: 'test' });
+        check('stopped=refresh_not_applied', nr.stopped === 'refresh_not_applied', nr.stopped);
+        check('rotated=false', nr.refreshed && nr.refreshed.rotated === false, nr.refreshed);
+        const stn = rs.__internal.readState(ACC);
+        check('没换货就不记 adWaitMs(短等待不算数)', !stn.adWaitMs, stn.adWaitMs);
+        check('记下 adNoRefreshAt', stn.adNoRefreshAt > 0, stn.adNoRefreshAt);
+        check('weekDone=true(本周不再折腾)', nr.weekDone === true, nr.weekDone);
+        calls.length = 0;
+        await rs.runRefreshShop({ reason: 'interval' });
+        check('之后零请求', calls.length === 0, calls.map((c) => c.method));
     }
 
     section('12. 同一格连续买失败 3 次 → 本周不再试(不会每 30 分钟白刷)');
@@ -398,7 +447,7 @@ const buyHexes = () => calls.filter((c) => c.method === 'RefreshShopBuy').map((c
         store.applyConfigSnapshot({ refreshShopEnabled: true, refreshShopAdRefresh: false }, { accountId: ACC, persist: false });
         handler = (service, method) => {
             if (method === 'RefreshShopInfo') {
-                return { body: infoReply(1, [{ slot: 1, item_id: 21134, remain: 6, count: 6, price_id: GOLD, price: 240000 }], []) };
+                return { body: infoReply(1, [{ slot: 1, item_id: 21134, remain: 6, count: 6, price_id: GOLD, price: 40000 }], []) };
             }
             return { throw: 'gamepb.shoppb.ShopService.RefreshShopBuy 错误: code=1031003 商品已售罄' };
         };

@@ -18,15 +18,17 @@
  * 刷新: IaaService.RequestAd{10002} → 等 → ReportAd{token,0} → 服务端推
  *   RefreshShopRefreshedNotify{#1:8, #2:2(新轮次), #3:新一轮 4 格}
  *
- * ════════ 两条实测出来的坑 ════════
- * ① **RequestAd 就把本周刷新次数扣了**: 抓包里 RequestAd 之后 0.3s 服务端就推
- *    RefreshShopNotify{#2:{#3:1}}(=已用 1 次), 比 ReportAd 早 34 秒。
- *    → 一周只能发一次 RequestAd; ReportAd 失败只能拿同一 token 重报, **不能重发 RequestAd**。
- * ② 服务端校验"广告是否看完"(ad-gift 2026-09-29 实测 10001 立即上报回
- *    `1044006 广告未观看完成，无法获得奖励`, 抓包里官方客户端等了 34.5s)。
- *    → 所以这里用**阶梯重报**: 先等 2s 报一次, 回 1044006 就继续等(8s/18s/32s),
- *      直到服务端认可为止, 成功的等待时长落盘, 下次直接用它。
- *      如果 2s 就能过, 等于跳过了广告; 过不了也只是把等待时间试出来, token 不会失效。
+ * ════════ 广告刷新: 能不能跳过? (2026-12-04 线上实测, 结论: 跳不过)
+ *   ① RequestAd 本身**不扣**次数: 回包解析失败那次(4 个账号)之后查 Info, reset.used_refresh
+ *      仍是 0, 重新 RequestAd 也照常受理。
+ *   ② ReportAd 上报被"接受"(result=1) **也不代表刷新成功**: 实测等 2s(回 1044006)、
+ *      等 8s(回 result=1) 都在**没看广告**的情况下被受理了, 但商店**没换货**,
+ *      而 reset.used_refresh 已经变成 1 —— 次数白扣。官方客户端是等 34.5s(看完 30s 视频)
+ *      才收到 RefreshShopRefreshedNotify(round→2 + 新一轮 4 格)。
+ *   ③ 结论: 服务端认的是广告平台侧回调/真实播放, 只靠时间糊不过去。现在的策略是
+ *      **等满 34s 再报**(等于机器人自己"看"完), 报完立刻重查 —— 只有轮次真的变了
+ *      才把等待时长记下来复用(adWaitMs), 没变就记 adNoRefreshAt 并且本周不再试。
+ *   ④ 真想要第二轮还有一条官方路子: 30 钻石刷新(option kind=2)。默认不买钻石, 不做。
  *
  * ════════ 商品/花费 (抓包两轮) ════════
  *   第1轮: 香彩雀×4 160000 / 山丹丹×4 160000 / 月见草×8 160000 / 卡特兰×8 160000 金币
@@ -50,6 +52,8 @@ const EC_SLOT_GONE = 1004017;          // 该格已售出或不存在(本格已�
 
 /** 一周最多买几单(3 轮 × 4 格 = 12, 买满也就这个数) */
 const MAX_BUY_PER_RUN = 12;
+/** 一周最多尝试几次 RequestAd(防回包/网络出问题时每 30 分钟重发; 实测 RequestAd 本身不扣次数) */
+const MAX_AD_REQUEST_PER_WEEK = 3;
 /** 同一格连续买失败几次就放弃(防每 30 分钟白刷失败请求) */
 const MAX_SLOT_FAILURES = 3;
 /** 买两格之间的间隔(抓包 2~5 秒; 用 env 覆盖成 0 跑测试) */
@@ -57,14 +61,19 @@ const GAP_ENV = process.env.FARM_REFRESH_SHOP_GAP_MS;
 const BUY_GAP_MIN_MS = GAP_ENV !== undefined ? Math.max(0, Number(GAP_ENV) || 0) : 1200;
 const BUY_GAP_MAX_MS = GAP_ENV !== undefined ? BUY_GAP_MIN_MS : 2600;
 /**
- * 广告"看完"判定阶梯(秒): 先 2s 试 → 8s → 18s → 32s(官方客户端 34.5s, ad-gift 用 32s)
- * FARM_REFRESH_SHOP_AD_LADDER=2,8,18,32 可覆盖
+ * 上报前等多久(秒)。默认只有一档 34s = 官方客户端实测 (33.4~34.5s)。
+ *
+ * 2026-12-04 线上实测(重要): 阶梯 2s/8s **都不报错, 直接回 result=1**(看起来"过"了),
+ *   但商店根本没换货, 而 reset.used_refresh 已经变 1 —— 等于次数白扣。
+ *   → 短等待不是"跳过广告", 只是"提前把次数烧掉"。所以默认改成等满官方时长,
+ *     并只在轮次真的变了之后才记住这个时长复用。
+ *   要再试别的档位: FARM_REFRESH_SHOP_AD_LADDER=20,34 (逗号分隔, 单位秒, 升序重报)
  */
 const LADDER_ENV = process.env.FARM_REFRESH_SHOP_AD_LADDER;
-const AD_WAIT_LADDER = String(LADDER_ENV || '2,8,18,32')
+const AD_WAIT_LADDER = String(LADDER_ENV || '34')
     .split(',')
     .map((x) => Math.max(0, Number(x) || 0) * 1000)
-    // 允许 0: 测试里用 0 做"立刻上报"那一档; 线上默认 2/8/18/32
+    // 允许 0: 测试里用 0 做"立刻上报"那一档; 线上默认 34
     .filter((x, i, arr) => x >= 0 && arr.indexOf(x) === i)
     .sort((a, b) => a - b);
 /** 金币不够时多久后再试(防止每 30 分钟刷一次失败请求) */
@@ -86,9 +95,11 @@ function emptyState() {
         weekKey: '',          // 用 next_reset_time 的 CST 日期做周键
         nextResetAt: 0,       // 服务端给的下次重置时间(秒)
         rounds: {},           // { "1": {bought:[1,2], at} }
-        adRefreshUsed: false, // 本周广告刷新次数已用(发过 RequestAd 就是 true)
-        adWaitMs: 0,          // 上次 ReportAd 通过时的等待时长(下次直接用)
+        adRefreshUsed: false, // 本周广告刷新次数已用(ReportAd 被接受就算; 12-04 实测: 接受即 used_refresh=1)
+        adWaitMs: 0,          // **真的换货了**的那次等待时长(下次直接用)
         adReportedAt: 0,
+        adRequestCount: 0,    // 本周 RequestAd 次数(防回包坏掉时每 30 分钟重发)
+        adNoRefreshAt: 0,     // 上报被接受但商店没换货的时间(说明服务端要真广告)
         weekDone: false,      // 本周该做的都做完了 → 之后零请求
         goldShortAt: 0,
         lastRunAt: 0,
@@ -192,15 +203,21 @@ function normalizeOption(o) {
     };
 }
 
-/** 广告刷新(方式1)还能不能用 —— 以服务端回包为准(本地 adRefreshUsed 只是防重发) */
+/**
+ * 广告刷新(方式1)还能不能用 —— 以服务端回包为准。
+ * ⚠ 2026-12-04 线上: 广告上报被接受后 reset.used_refresh 变 1, 但 refresh_options[1].used
+ *   还是 0 → 光看 option.used 会以为"还能刷", 又去 RequestAd。两个都要看。
+ */
 function adOptionState(info) {
     const o = (info.options || []).find((x) => x.kind === 1);
-    if (!o) return { exists: false, used: 0, limitCount: 0, left: false };
+    const usedRefresh = toNum(info.usedRefresh);
+    if (!o) return { exists: false, used: 0, limitCount: 0, left: false, usedRefresh };
     return {
         exists: true,
         used: o.used,
         limitCount: o.limitCount,
-        left: o.limitCount <= 0 || o.used < o.limitCount,
+        usedRefresh,
+        left: usedRefresh < 1 && (o.limitCount <= 0 || o.used < o.limitCount),
     };
 }
 
@@ -211,6 +228,7 @@ function snapshotShop(info) {
         goods: (info.goods || []).map((g) => ({
             slot: g.slot, name: g.name, count: g.count,
             price: g.price, priceId: g.priceId, remain: g.remain, soldOut: !!g.soldOut,
+            total: toNum(g.price) * (toNum(g.count) || 1),   // 回包 #5 是单价, 实扣 = 单价×数量
         })),
         adOption: adOptionState(info),
         nextResetAt: info.nextResetAt,
@@ -231,6 +249,8 @@ async function getRefreshShopInfo() {
         goods,
         options,
         nextResetAt: toNum(reply.reset && reply.reset.next_reset_time),
+        // 本周刷新次数是否已用掉(权威); option.used 在这件事上不可靠
+        usedRefresh: toNum(reply.reset && reply.reset.used_refresh),
         adUnitId: toNum(reply.ad_unit_id),
         adReady: toNum(reply.ad_ready),
     };
@@ -368,6 +388,7 @@ async function doRunRefreshShop(opts = {}) {
         goods: info.goods,
         options: info.options,
         adUnitId: info.adUnitId,
+        usedRefresh: info.usedRefresh,
         at: Date.now(),
     };
     out.shop = snapshotShop(info);
@@ -390,6 +411,7 @@ async function doRunRefreshShop(opts = {}) {
             && !state.adRefreshUsed
             && adLeft
             && roundsEntered < maxRounds
+            && (Number(state.adRequestCount) || 0) < MAX_AD_REQUEST_PER_WEEK
             && !isQQPlatform();
         if (!canAd) break;
 
@@ -398,12 +420,34 @@ async function doRunRefreshShop(opts = {}) {
 
         await sleep(AFTER_REFRESH_WAIT_MS);
         const next = await getRefreshShopInfo();
+        // 不管刷没刷成, 都把最新看到的商店带上(否则日志/面板还挂着上一轮的旧快照)
+        const adopt = () => {
+            info = next;
+            out.round = next.round;
+            state.lastInfo = {
+                round: next.round, goods: next.goods, options: next.options,
+                adUnitId: next.adUnitId, usedRefresh: next.usedRefresh, at: Date.now(),
+            };
+            out.shop = snapshotShop(next);
+        };
         if (!next.round || !next.goods.length) { out.stopped = out.stopped || 'no_goods'; break; }
-        if (next.round === info.round) { out.stopped = out.stopped || 'refresh_not_applied'; break; }
-        info = next;
-        out.round = next.round;
-        state.lastInfo = { round: next.round, goods: next.goods, options: next.options, adUnitId: next.adUnitId, at: Date.now() };
-        out.shop = snapshotShop(next);
+        if (next.round === info.round) {
+            // 2026-12-04 线上实测: ReportAd 8s 就回 result=1(接受), reset.used_refresh 变 1,
+            //   但商店**没换货** —— 次数白扣。真刷新要官方客户端看完广告(平台侧回调)。
+            //   → 只有轮次真的变了才记 adWaitMs; 这种情况落盘记一笔, 不再当"成功"。
+            out.stopped = out.stopped || 'refresh_not_applied';
+            out.refreshed.rotated = false;
+            state.adNoRefreshAt = Date.now();
+            adopt();
+            writeState(accountId, state);
+            break;
+        }
+        // 真刷了 → 这个等待时长才是"服务端认的", 下次直接用它
+        out.refreshed.rotated = true;
+        state.adWaitMs = out.refreshed.waitedMs;
+        state.adReportedAt = Date.now();
+        adopt();
+        writeState(accountId, state);
       }
 
     // ③ 收口: 本周该做的都做了吗
@@ -438,14 +482,16 @@ async function buyRoundGoods(info, state, cfg, out, accountId) {
             out.skippedSlots.push({ slot: g.slot, itemId: g.itemId, name: g.name, reason: 'not_gold' });
             continue;
         }
-        if (cfg.maxGoldPerSlot > 0 && g.priceId === CURRENCY_GOLD && g.price > cfg.maxGoldPerSlot) {
-            out.skippedSlots.push({ slot: g.slot, itemId: g.itemId, name: g.name, reason: 'over_budget', price: g.price });
+        // 回包 #5 是单价 → 单格实扣 = 单价 × 数量(抓包 40000×4 = 160000, 线上 40000×3 = 120000)
+        const slotTotal = toNum(g.price) * (toNum(g.count) || 1);
+        if (cfg.maxGoldPerSlot > 0 && g.priceId === CURRENCY_GOLD && slotTotal > cfg.maxGoldPerSlot) {
+            out.skippedSlots.push({ slot: g.slot, itemId: g.itemId, name: g.name, reason: 'over_budget', price: slotTotal });
             continue;
         }
         const gold = currentGold();
-        if (gold > 0 && g.priceId === CURRENCY_GOLD && gold < g.price) {
+        if (gold > 0 && g.priceId === CURRENCY_GOLD && gold < slotTotal) {
             state.goldShortAt = Date.now();
-            out.skippedSlots.push({ slot: g.slot, itemId: g.itemId, name: g.name, reason: 'gold_short', price: g.price, gold });
+            out.skippedSlots.push({ slot: g.slot, itemId: g.itemId, name: g.name, reason: 'gold_short', price: slotTotal, gold });
             return { stopped: 'gold_short' };
         }
 
@@ -500,33 +546,23 @@ async function doAdRefresh(info, state, accountId, out) {
     } catch (e) {
         const errorCode = parseErrorCode(e);
         const msg = String((e && e.message) || e || '');
-        // 2026-12-04 线上教训: 回包解析失败 也是"请求已经发出去了"(服务端照扣次数),
-        //   当时没记 used → 每 30 分钟再发一次 RequestAd。只有队列满(请求根本没上车)
-        //   和超过上限(次数已经用掉)之外, 一律当次数已扣, 不再重发。
-        const notSent = isQueueFullError(e) || errorCode === EC_TOO_FREQUENT;
-        if (!notSent) {
-            state.adRefreshUsed = true;
-            state.adRequestError = { at: Date.now(), errorCode, error: msg.slice(0, 200) };
-            writeState(accountId, state);
-        }
-        return {
-            ok: false, stage: 'request', errorCode, error: msg,
-            waitedMs: 0, assumedUsed: !notSent,
-        };
+        // 2026-12-04 线上实测: RequestAd 回包解析失败那次 **并没有扣次数**
+        //   (之后查 Info 仍 used_refresh=0, 重新 RequestAd 也照样受理), 所以这里不记 used,
+        //   只计次数防死循环(上周那次连发, 是因为回包解析坏了还不计数)。
+        state.adRequestCount = (Number(state.adRequestCount) || 0) + 1;
+        state.adRequestError = { at: Date.now(), errorCode, error: msg.slice(0, 200) };
+        writeState(accountId, state);
+        return { ok: false, stage: 'request', errorCode, error: msg, waitedMs: 0 };
     }
-    // 走到这里 = 服务端已扣掉本周刷新次数(抓包: RequestAd 后 0.3s 就推 #3:1)
+    // 只有"上报被接受"才把本周刷新算用掉(12-04 实测: 接受即 used_refresh=1, 不管有没有换货)
     state.adRefreshUsed = true;
+    state.adRequestCount = (Number(state.adRequestCount) || 0) + 1;
     writeState(accountId, state);
 
     const ladder = state.adWaitMs > 0
         ? [state.adWaitMs, ...AD_WAIT_LADDER.filter((x) => x > state.adWaitMs)]
         : AD_WAIT_LADDER;
     const r = await reportAdWithLadder(ad.token, ladder);
-    if (r.ok) {
-        state.adWaitMs = r.waitedMs;
-        state.adReportedAt = Date.now();
-        writeState(accountId, state);
-    }
     return { ok: !!r.ok, stage: 'report', error: r.error, errorCode: r.errorCode, waitedMs: r.waitedMs, ladder, attempts: r.attempts };
 }
 
@@ -546,7 +582,8 @@ function computeWeekDone(info, state, cfg) {
     const maxRounds = Math.max(1, Math.min(3, Number(cfg.maxRounds) || 2));
     // QQ 端没有广告能力 → 不存在"还能刷新", 别每 30 分钟白查一次
     const adUsable = cfg.adRefresh && !isQQPlatform();
-    if (adUsable && adLeft && !state.adRefreshUsed && roundsUsed < maxRounds) return false;
+    const adReqLeft = (Number(state.adRequestCount) || 0) < MAX_AD_REQUEST_PER_WEEK;
+    if (adUsable && adLeft && adReqLeft && !state.adRefreshUsed && roundsUsed < maxRounds) return false;
     return true;
 }
 
@@ -576,6 +613,8 @@ function getRefreshShopStatus() {
             rounds: state.rounds,
             adRefreshUsed: !!state.adRefreshUsed,
             adWaitMs: state.adWaitMs,
+            adRequestCount: Number(state.adRequestCount) || 0,
+            adNoRefreshAt: state.adNoRefreshAt || 0,
             weekDone: !!state.weekDone,
             lastRunAt: state.lastRunAt,
         },

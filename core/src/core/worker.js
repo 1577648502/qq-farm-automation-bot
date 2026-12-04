@@ -448,25 +448,33 @@ async function runRefreshShop(reason = 'interval', opts = {}) {
         }
         if (r.shop) {
             // 一行看清这次查到什么(轮次/商品/刷新状态), 以后排错不用去翻状态文件
+            // 回包 #5 是单价 → 显示成 "单价×数量=总价"
             const goods = (r.shop.goods || []).map((g) => `${g.name}×${g.count}@${g.price}`
-                + `${g.priceId === 1004 ? '钻' : ''}${g.soldOut ? '(已售)' : ''}`).join(' / ');
-            log('商城', `稀有商店: 第${r.shop.round}轮 ${goods || '无商品'}｜看广告刷新 ${r.shop.adOption && r.shop.adOption.left ? '可用' : '已用/无'}`
-                + `${r.shop.adOption && r.shop.adOption.exists ? `(${r.shop.adOption.used}/${r.shop.adOption.limitCount})` : ''}`, {
+                + `${g.priceId === 1004 ? '钻' : ''}`
+                + `${g.count > 1 ? `=共${g.total}` : ''}${g.soldOut ? '(已售)' : ''}`).join(' / ');
+            log('商城', `稀有商店: 第${r.shop.round}轮 ${goods || '无商品'}｜看广告刷新 ${r.shop.adOption && r.shop.adOption.left ? '可用' : '已用/无'}` + `${r.shop.adOption && r.shop.adOption.usedRefresh ? '(服务端已记 used_refresh=1)' : ''}`, {
                 module: 'mall', event: '稀有商店', result: 'ok', trigger: reason,
                 shop: r.shop,
             });
         }
-        if (r.refreshed && r.refreshed.ok) {
-            // 这条日志带着"实测服务端认可的最短等待", 就是跳过广告的真实门槛
-            log('商城', `稀有商店: 看广告刷新成功，实测服务端认可等待 ${(r.refreshed.waitedMs / 1000).toFixed(1)}s（之后直接用这个时长）`, {
+        if (r.refreshed && r.refreshed.ok && r.refreshed.rotated) {
+            // 这条日志带着"真的换到货"的等待时长, 下次直接用这一档
+            log('商城', `稀有商店: 看广告刷新成功(第${r.shop ? r.shop.round : '?'}轮)，实测等待 ${(r.refreshed.waitedMs / 1000).toFixed(1)}s（之后直接用这个时长）`, {
                 module: 'mall', event: '稀有商店', result: 'ok', trigger: reason,
                 waitedMs: r.refreshed.waitedMs, ladder: r.refreshed.ladder, attempts: r.refreshed.attempts,
             });
+        } else if (r.refreshed && r.refreshed.ok) {
+            // 12-04 实测: 上报被接受(result=1) 但商店没换货 → 次数已经扣了, 短等待没用
+            log('商城', `稀有商店: 广告上报被接受(${(r.refreshed.waitedMs / 1000).toFixed(1)}s)但商店没换货，本周刷新次数已用掉`
+                + '—— 服务端认的是真广告完成, 跳过广告无效; 下次等满 34s 再报', {
+                module: 'mall', event: '稀有商店', result: 'warn', trigger: reason,
+                waitedMs: r.refreshed.waitedMs, ladder: r.refreshed.ladder, attempts: r.refreshed.attempts,
+            });
         } else if (r.refreshed && !r.refreshed.ok) {
-            log('商城', `稀有商店: 广告刷新失败${r.refreshed.assumedUsed !== false ? '(本周次数已算用掉)' : '(请求没发出去)'}: ${r.refreshed.error || '未知错误'}`, {
+            log('商城', `稀有商店: 广告刷新失败${r.refreshed.stage === 'report' ? '(本周次数多半已用掉)' : '(没拿到 token, 次数没扣)'}: ${r.refreshed.error || '未知错误'}`, {
                 module: 'mall', event: '稀有商店', result: 'error', trigger: reason,
                 stage: r.refreshed.stage, errorCode: r.refreshed.errorCode, waitedMs: r.refreshed.waitedMs,
-                ladder: r.refreshed.ladder, attempts: r.refreshed.attempts, assumedUsed: r.refreshed.assumedUsed,
+                ladder: r.refreshed.ladder, attempts: r.refreshed.attempts,
             });
         }
         if (r.stopped === 'gold_short') {

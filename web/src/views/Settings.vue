@@ -1792,9 +1792,13 @@ function formatResetTime(sec: number) {
 }
 
 function refreshShopSlotLabel(g: any) {
+  // 回包 #5 是单价(12-04 线上核对), 实扣 = 单价 × 数量
   const price = Number(g?.price) || 0
+  const count = Number(g?.count) || 1
+  const total = Number(g?.total) || price * count
   const cur = Number(g?.priceId) === 1004 ? '钻石' : '金币'
-  return `${g?.name || `物品#${g?.itemId}`} ×${g?.count || 0} · ${price} ${cur}${g?.discount ? `（${g.discount}）` : ''}`
+  const tail = count > 1 && price ? ` · 单价 ${price} ×${count} = ${total} ${cur}` : ` · ${total} ${cur}`
+  return `${g?.name || `物品#${g?.itemId}`} ×${count}${tail}${g?.soldOut ? '（已售）' : ''}${g?.discount ? `（${g.discount}）` : ''}`
 }
 
 async function refreshShopStatusAction(silent = false) {
@@ -1814,6 +1818,7 @@ async function refreshShopStatusAction(silent = false) {
       if (st.nextResetAt) parts.push(`下次重置 ${formatResetTime(st.nextResetAt)}`)
       parts.push(st.weekDone ? '本周已买完' : '本周还没买完')
       if (st.adWaitMs) parts.push(`广告刷新实测等待 ${(st.adWaitMs / 1000).toFixed(1)}s`)
+      if (st.adNoRefreshAt) parts.push('广告上报被接受但没换货(次数已扣)')
       refreshShopResult.value = parts.join('，')
     }
   }
@@ -1844,7 +1849,8 @@ async function refreshShopAction() {
       const total = bought.reduce((s: number, x: any) => s + (Number(x.cost) || 0), 0)
       parts.push(`买到 ${bought.length} 格（金币 ${total}）`)
     }
-    if (d.refreshed?.ok) parts.push(`看广告刷新成功，等待 ${(Number(d.refreshed.waitedMs || 0) / 1000).toFixed(1)}s`)
+    if (d.refreshed?.ok && d.refreshed.rotated) parts.push(`看广告刷新成功，等待 ${(Number(d.refreshed.waitedMs || 0) / 1000).toFixed(1)}s`)
+    else if (d.refreshed?.ok) parts.push(`广告上报被接受但商店没换货（本周刷新次数已用掉，跳过广告对服务端无效）`)
     if (d.refreshed && !d.refreshed.ok) parts.push(`广告刷新失败 ${d.refreshed.error || ''}`.trim())
     if (d.stopped === 'gold_short') parts.push('金币不足，先不买了')
     if (d.stopped === 'queue_full') parts.push('请求队列满，稍后再试')
@@ -3721,7 +3727,7 @@ async function onBackupFileChange(ev: Event) {
             <!-- 稀有商店(2026-12-04 抓包 shoppb.ShopService.RefreshShopInfo / RefreshShopBuy, shop_type=8) -->
             <AutoTaskCard
               title="稀有商店（每周一 00:00 刷新）"
-              desc="自动买稀有种子，默认只买金币位（钻石位不买）。买完用「看广告」刷新一次再买一轮。广告不用真看：先等 2 秒上报，服务端说没看完就继续等（8s→18s→32s），试出它能接受的最短时长后记住它。"
+              desc="自动买稀有种子，默认只买金币位（钻石位不买）。买完用「看广告」刷新一次再买一轮。12-04 实测：服务端认的是「真看完广告」——提前上报虽然会回成功，但商店不换货、次数还照扣，所以现在等满 34 秒再报，只有轮次真的变了才记下这个时长复用。"
             >
               <template #switch>
                 <BaseSwitch v-model="localAutomationSettings.refreshShopEnabled" label="启用" />
@@ -3731,7 +3737,7 @@ async function onBackupFileChange(ev: Event) {
                 <BaseSwitch v-model="localAutomationSettings.refreshShopBuyWithDiamond" label="钻石位也买" />
                 <BaseInput
                   v-model.number="localAutomationSettings.refreshShopMaxGoldPerSlot"
-                  label="单格金币上限（0=不限）"
+                  label="单格总价上限（金币，0=不限）"
                   type="number"
                   min="0"
                   step="10000"
