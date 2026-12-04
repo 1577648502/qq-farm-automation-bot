@@ -69,10 +69,13 @@ const WORKER_SYNC_REQUIRED = [
     'ranchCubStrategy', 'ranchCubPriority', 'ranchCubExclude', 'ranchCubFallbackStrategy',
     // 口令码列表(2026-12-04): 不外下发 worker 就永远只兑内置码, 用户加的码"保存了兑不了"
     'giftCodes', 'giftCodeEnabled',
+    // 稀有商店(2026-12-04): 不下发 worker 就永远用默认值(金币上限/轮次改了不生效)
+    'refreshShopEnabled', 'refreshShopBuyWithDiamond', 'refreshShopAdRefresh',
+    'refreshShopMaxGoldPerSlot', 'refreshShopMaxRounds',
 ];
 
 // 只关心这些前缀(避免把 intervals/ui 等历史噪音算进来)
-const WATCH = /^(?:rob|buyBook|stealth|fertilizer|plant|bagSeed|steal|giftCode)/;
+const WATCH = /^(?:rob|buyBook|stealth|fertilizer|plant|bagSeed|steal|giftCode|refreshShop)/;
 
 // 前端有意做的字段别名(读取侧用短名, 前端再映射成长名)
 const ALIASES = {

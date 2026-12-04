@@ -274,6 +274,12 @@ function createDataProvider(options) {
                 // 口令码(2026-12-04): 开关 + 用户自加码
                 giftCodeEnabled: body.giftCodeEnabled,
                 giftCodes: body.giftCodes,
+                // 稀有商店(2026-12-04): 只买金币位 + 看广告刷新
+                refreshShopEnabled: body.refreshShopEnabled,
+                refreshShopBuyWithDiamond: body.refreshShopBuyWithDiamond,
+                refreshShopAdRefresh: body.refreshShopAdRefresh,
+                refreshShopMaxGoldPerSlot: body.refreshShopMaxGoldPerSlot,
+                refreshShopMaxRounds: body.refreshShopMaxRounds,
                 // 以薯换福
                 mapleEnabled: body.mapleEnabled,
                 mapleSell: body.mapleSell,
@@ -554,6 +560,9 @@ function createDataProvider(options) {
         // 口令码(2026-12-04): 查状态(含内置码) / 手动触发一次(只兑没领过的)
         getGiftCodeStatus: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getGiftCodeStatus'),
         redeemGiftCodes: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'redeemGiftCodes'),
+        // 稀有商店(2026-12-04): 状态 / 手动买一轮(含看广告刷新)
+        getRefreshShopStatus: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getRefreshShopStatus'),
+        runRefreshShop: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'runRefreshShop'),
         // 奶茶热销中
         getMilkTeaStatus: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getMilkTeaStatus'),
         // 以薯换福

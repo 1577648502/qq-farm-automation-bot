@@ -443,7 +443,9 @@ function createWorkerManager(options) {
             : (method === 'claimAdGift' ? 60000
                 : (method === 'reportMapleShare' ? 30000
                     : (method === 'sellMaplePotato' ? 60000
-                        : (method === 'redeemGiftCodes' ? 300000 : 10000))));
+                        : (method === 'redeemGiftCodes' ? 300000
+                            // runRefreshShop: 最多 3 轮 × 4 格(每格间隔 1~3s) + 广告阶梯等待(最长 32s)
+                            : (method === 'runRefreshShop' ? 180000 : 10000)))));
             managerScheduler.setTimeoutTask(`api_timeout_${accountId}_${id}`, timeoutMs, () => {
                 if (worker.requests.has(id)) {
                     worker.requests.delete(id);

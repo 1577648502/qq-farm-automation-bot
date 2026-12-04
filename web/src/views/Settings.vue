@@ -1196,6 +1196,12 @@ const localAutomationSettings = ref({
   // 口令码(2026-12-04)
   giftCodeEnabled: true,
   giftCodes: [] as string[],
+  // 稀有商店(2026-12-04): 只买金币位 + 看广告刷新
+  refreshShopEnabled: true,
+  refreshShopBuyWithDiamond: false,
+  refreshShopAdRefresh: true,
+  refreshShopMaxGoldPerSlot: 0,
+  refreshShopMaxRounds: 2,
   // 以薯换福
   mapleEnabled: true,
   mapleSell: true,
@@ -1565,6 +1571,11 @@ function syncLocalAutomationSettings(submitted?: any) {
     localAutomationSettings.value.adGiftEnabled = settings.value.adGiftEnabled ?? true
     localAutomationSettings.value.giftCodeEnabled = (settings.value as any).giftCodeEnabled ?? true
     localAutomationSettings.value.giftCodes = Array.isArray((settings.value as any).giftCodes) ? (settings.value as any).giftCodes : []
+    localAutomationSettings.value.refreshShopEnabled = (settings.value as any).refreshShopEnabled ?? true
+    localAutomationSettings.value.refreshShopBuyWithDiamond = !!(settings.value as any).refreshShopBuyWithDiamond
+    localAutomationSettings.value.refreshShopAdRefresh = (settings.value as any).refreshShopAdRefresh ?? true
+    localAutomationSettings.value.refreshShopMaxGoldPerSlot = Math.max(0, Number((settings.value as any).refreshShopMaxGoldPerSlot) || 0)
+    localAutomationSettings.value.refreshShopMaxRounds = Math.max(1, Math.min(3, Number((settings.value as any).refreshShopMaxRounds) || 2))
     localAutomationSettings.value.mapleEnabled = settings.value.mapleEnabled ?? true
     localAutomationSettings.value.mapleSell = settings.value.mapleSell ?? true
     localAutomationSettings.value.mapleSellMinTier = Number(settings.value.mapleSellMinTier) || 3
@@ -1765,6 +1776,89 @@ async function giftCodeAction() {
 function giftCodeStatusLabel(c: any) {
   const map: Record<string, string> = { ok: '已兑', already: '已兑过', invalid: '无效', error: '失败', pending: '待兑' }
   return map[c?.status] || String(c?.status || '')
+}
+
+/** 稀有商店(2026-12-04): 每周一 00:00 重置, 只买金币位; 刷新只走广告(阶梯等待, 试出服务端认可的最短时长) */
+const refreshShopBusy = ref(false)
+const refreshShopResult = ref('')
+const refreshShopStatus = ref<any>(null)
+
+function formatResetTime(sec: number) {
+  const v = Number(sec) || 0
+  if (!v) return ''
+  const d = new Date(v * 1000)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
+function refreshShopSlotLabel(g: any) {
+  const price = Number(g?.price) || 0
+  const cur = Number(g?.priceId) === 1004 ? '钻石' : '金币'
+  return `${g?.name || `物品#${g?.itemId}`} ×${g?.count || 0} · ${price} ${cur}${g?.discount ? `（${g.discount}）` : ''}`
+}
+
+async function refreshShopStatusAction(silent = false) {
+  const accountId = String(currentAccountId.value || '')
+  if (!accountId) {
+    if (!silent) showAlert('请先选择账号', 'danger')
+    return
+  }
+  try {
+    const res = await api.get('/api/refresh-shop/status', { headers: { 'x-account-id': accountId } })
+    const d = res.data?.data || null
+    refreshShopStatus.value = d
+    if (!silent && d) {
+      const st = d.state || {}
+      const parts: string[] = []
+      if (st.weekKey) parts.push(`本周 ${st.weekKey}`)
+      if (st.nextResetAt) parts.push(`下次重置 ${formatResetTime(st.nextResetAt)}`)
+      parts.push(st.weekDone ? '本周已买完' : '本周还没买完')
+      if (st.adWaitMs) parts.push(`广告刷新实测等待 ${(st.adWaitMs / 1000).toFixed(1)}s`)
+      refreshShopResult.value = parts.join('，')
+    }
+  }
+  catch (e: any) {
+    if (!silent) refreshShopResult.value = e?.response?.data?.error || e?.message || '读取失败(账号未运行?)'
+  }
+}
+
+async function refreshShopAction() {
+  const accountId = String(currentAccountId.value || '')
+  if (!accountId) {
+    showAlert('请先选择账号', 'danger')
+    return
+  }
+  refreshShopBusy.value = true
+  refreshShopResult.value = ''
+  try {
+    // 最多买 3 轮 + 广告阶梯等待(最长 ~32s), 给 180s
+    const res = await api.post('/api/refresh-shop/run', {}, { headers: { 'x-account-id': accountId }, timeout: 180000 })
+    const d = res.data?.data || {}
+    if (apiError(res, res.data?.data)) {
+      refreshShopResult.value = apiError(res, res.data?.data) || '失败'
+      return
+    }
+    const parts: string[] = []
+    const bought = Array.isArray(d.bought) ? d.bought : []
+    if (bought.length) {
+      const total = bought.reduce((s: number, x: any) => s + (Number(x.cost) || 0), 0)
+      parts.push(`买到 ${bought.length} 格（金币 ${total}）`)
+    }
+    if (d.refreshed?.ok) parts.push(`看广告刷新成功，等待 ${(Number(d.refreshed.waitedMs || 0) / 1000).toFixed(1)}s`)
+    if (d.refreshed && !d.refreshed.ok) parts.push(`广告刷新失败 ${d.refreshed.error || ''}`.trim())
+    if (d.stopped === 'gold_short') parts.push('金币不足，先不买了')
+    if (d.stopped === 'queue_full') parts.push('请求队列满，稍后再试')
+    if (d.skipped === 'week_done') parts.push('本周已经买完了')
+    if (d.skipped === 'disabled') parts.push('开关已关闭')
+    refreshShopResult.value = parts.length ? parts.join('，') : '本轮没有可买的格子'
+    await refreshShopStatusAction(true)
+  }
+  catch (e: any) {
+    refreshShopResult.value = e?.response?.data?.error || e?.message || '请求失败(账号未运行?)'
+  }
+  finally {
+    refreshShopBusy.value = false
+  }
 }
 
 /** 快乐不独享: 立即跑一次(领快乐值 + 领档位) */
@@ -3620,6 +3714,52 @@ async function onBackupFileChange(ev: Event) {
                 </div>
                 <div v-else>
                   点「刷新状态」查看每个码的结果（需账号在线）。每个码每个账号只能兑一次，重复兑服务端会回「该账号兑换次数已达上限」。
+                </div>
+              </template>
+            </AutoTaskCard>
+
+            <!-- 稀有商店(2026-12-04 抓包 shoppb.ShopService.RefreshShopInfo / RefreshShopBuy, shop_type=8) -->
+            <AutoTaskCard
+              title="稀有商店（每周一 00:00 刷新）"
+              desc="自动买稀有种子，默认只买金币位（钻石位不买）。买完用「看广告」刷新一次再买一轮。广告不用真看：先等 2 秒上报，服务端说没看完就继续等（8s→18s→32s），试出它能接受的最短时长后记住它。"
+            >
+              <template #switch>
+                <BaseSwitch v-model="localAutomationSettings.refreshShopEnabled" label="启用" />
+              </template>
+              <div class="flex flex-wrap items-center gap-3">
+                <BaseSwitch v-model="localAutomationSettings.refreshShopAdRefresh" label="看广告刷新（每周 1 次）" />
+                <BaseSwitch v-model="localAutomationSettings.refreshShopBuyWithDiamond" label="钻石位也买" />
+                <BaseInput
+                  v-model.number="localAutomationSettings.refreshShopMaxGoldPerSlot"
+                  label="单格金币上限（0=不限）"
+                  type="number"
+                  min="0"
+                  step="10000"
+                  class="w-32"
+                />
+              </div>
+              <template #actions>
+                <BaseButton variant="secondary" size="sm" :loading="refreshShopBusy" @click="refreshShopAction">
+                  {{ refreshShopBusy ? '买+刷新中（可能要等 30 秒）…' : '立即买一轮' }}
+                </BaseButton>
+                <BaseButton variant="ghost" size="sm" @click="refreshShopStatusAction()">
+                  刷新状态
+                </BaseButton>
+                <span v-if="refreshShopResult" class="text-xs text-gray-600 dark:text-gray-300">{{ refreshShopResult }}</span>
+              </template>
+              <template #note>
+                <div v-if="refreshShopStatus?.shop?.goods?.length" class="space-y-0.5">
+                  <div class="text-xs text-gray-500 dark:text-gray-400">
+                    第 {{ refreshShopStatus.shop.round }} 轮 · 下次重置 {{ formatResetTime(refreshShopStatus.state?.nextResetAt) }}
+                    <span v-if="refreshShopStatus.state?.adWaitMs"> · 刷新实测等待 {{ (refreshShopStatus.state.adWaitMs / 1000).toFixed(1) }}s</span>
+                  </div>
+                  <div v-for="g in refreshShopStatus.shop.goods" :key="g.slot" class="flex items-center gap-2">
+                    <span class="inline-block px-1 rounded text-[10px] bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300">格{{ g.slot }}</span>
+                    <span>{{ refreshShopSlotLabel(g) }}</span>
+                  </div>
+                </div>
+                <div v-else>
+                  每周一 00:00 刷新，一周 = 首轮 + 看广告刷新 1 次。点「刷新状态」看最近一次查到的 4 格商品。
                 </div>
               </template>
             </AutoTaskCard>

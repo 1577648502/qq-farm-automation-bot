@@ -27,6 +27,7 @@ const ranch = require('../services/ranch');
 const { startRanchCheckLoop, stopRanchCheckLoop } = ranch;
 const adGift = require('../services/ad-gift');
 const giftCode = require('../services/gift-code');
+const refreshShop = require('../services/refresh-shop');
 const { getActivityOverview, drawLottery, drawActivity, claimBattlePassRewards, claimActivityTasks, claimDailySignin, exchangeShopGoods, performQingniangBrew, sellQingniangBrew, shareSellQingniangBrew, getStarActivityOverview, exchangeStarShopGoods, lightUpStarRegister, checkAndLightUpStar } = require('../services/activity');
 const activityWindow = require('../services/activity-window');
 const { performDailyMonthCardGift, getMonthCardDailyState } = require('../services/monthcard');
@@ -247,6 +248,8 @@ async function runDailyRoutines(force = false) {
         await runAdGift('daily_routine');
         // 口令码(内置码 + 自加码, 每个码每账号只兑一次, 领过的落盘不再请求)
         await runGiftCodes('daily_routine');
+        // 稀有商店(每周一重置): 买金币位 + 看广告刷新再买一轮
+        await runRefreshShop('daily_routine');
     } catch (e) {
         log('系统', `每日任务调度失败: ${e.message}`, { module: 'system', event: '每日任务', result: 'error' });
     }
@@ -265,6 +268,7 @@ const FIREWORK_BREAKER = createFailureBreaker();
 const HAPPY_SHARE_BREAKER = createFailureBreaker();
 const AD_GIFT_BREAKER = createFailureBreaker();
 const GIFT_CODE_BREAKER = createFailureBreaker();
+const REFRESH_SHOP_BREAKER = createFailureBreaker();
 const MILK_TEA_BREAKER = createFailureBreaker();
 const MAPLE_BREAKER = createFailureBreaker();
 
@@ -280,6 +284,7 @@ function stopDailyRoutineTimer() {
     workerScheduler.clear('happy_share_interval');
     workerScheduler.clear('ad_gift_interval');
     workerScheduler.clear('gift_code_interval');
+    workerScheduler.clear('refresh_shop_interval');
     workerScheduler.clear('milk_tea_interval');
     workerScheduler.clear('maple_interval');
     workerScheduler.clear('maple_share_interval');
@@ -418,6 +423,66 @@ async function runGiftCodes(reason = 'interval', opts = {}) {
         const st = GIFT_CODE_BREAKER.failure();
         if (st === 'open') log('系统', `口令码连续失败, 暂停30分钟后重试: ${e.message}`, { module: 'system', event: '口令码', result: 'error', trigger: reason });
         else if (!st) log('系统', `口令码兑换失败: ${e.message}`, { module: 'system', event: '口令码', result: 'error', trigger: reason });
+        return { ok: false, reason: e.message };
+    }
+}
+
+/**
+ * 稀有商店(shop_type=8): 买金币位稀有种子 + 看广告刷新再买一轮
+ * 协议见 services/refresh-shop.js; 每周一 00:00 重置, 本周买完就不再发请求
+ */
+async function runRefreshShop(reason = 'interval', opts = {}) {
+    if (!canRunTasks()) return { skipped: true, reason: 'offline' };
+    if (REFRESH_SHOP_BREAKER.isOpen()) return { skipped: true, reason: '熔断中' };
+    try {
+        const r = await refreshShop.runRefreshShop({ force: !!opts.force, reason });
+        // 并发触发(每日例程 + 保存设置)只有发起者打日志
+        if (r.skipped || r.sharedRun) return r;
+        if (r.bought.length) {
+            const total = r.bought.reduce((s, x) => s + (Number(x.cost) || 0), 0);
+            const list = r.bought.map((x) => `${x.name}×${x.count}(第${x.round}轮)`).join(' / ');
+            log('商城', `稀有商店: 买到 ${list}，共花金币 ${total}`, {
+                module: 'mall', event: '稀有商店', result: 'ok', trigger: reason,
+                bought: r.bought, goldBefore: r.goldBefore, goldAfter: r.goldAfter,
+            });
+        }
+        if (r.refreshed && r.refreshed.ok) {
+            // 这条日志带着"实测服务端认可的最短等待", 就是跳过广告的真实门槛
+            log('商城', `稀有商店: 看广告刷新成功，实测服务端认可等待 ${(r.refreshed.waitedMs / 1000).toFixed(1)}s（之后直接用这个时长）`, {
+                module: 'mall', event: '稀有商店', result: 'ok', trigger: reason,
+                waitedMs: r.refreshed.waitedMs, ladder: r.refreshed.ladder, attempts: r.refreshed.attempts,
+            });
+        } else if (r.refreshed && !r.refreshed.ok) {
+            log('商城', `稀有商店: 广告刷新失败(已扣本周次数): ${r.refreshed.error || '未知错误'}`, {
+                module: 'mall', event: '稀有商店', result: 'error', trigger: reason,
+                stage: r.refreshed.stage, errorCode: r.refreshed.errorCode, waitedMs: r.refreshed.waitedMs,
+                ladder: r.refreshed.ladder, attempts: r.refreshed.attempts,
+            });
+        }
+        if (r.stopped === 'gold_short') {
+            log('商城', `稀有商店: 金币不足，先不买了(2 小时内不再试)`, {
+                module: 'mall', event: '稀有商店', result: 'skip', trigger: reason, gold: r.goldAfter,
+            });
+        }
+        if (r.stopped === 'queue_full') {
+            log('商城', '稀有商店: 请求队列已满，剩下的下一轮再买', { module: 'mall', event: '稀有商店', result: 'skip', trigger: reason });
+        }
+        if (r.stopped === 'rate_limited') {
+            log('商城', '稀有商店: 服务端限流，本轮收手', { module: 'mall', event: '稀有商店', result: 'skip', trigger: reason });
+        }
+        const buyFailed = (r.skippedSlots || []).filter((s) => s.reason === 'buy_failed');
+        if (buyFailed.length) {
+            log('商城', `稀有商店: ${buyFailed.length} 格购买失败: ${buyFailed.map((s) => s.name).join(' / ')}`, {
+                module: 'mall', event: '稀有商店', result: 'error', trigger: reason,
+                detail: buyFailed.map((s) => s.error).join(' | ').slice(0, 300),
+            });
+            REFRESH_SHOP_BREAKER.failure();
+        }
+        return r;
+    } catch (e) {
+        const st = REFRESH_SHOP_BREAKER.failure();
+        if (st === 'open') log('商城', `稀有商店连续失败, 暂停30分钟后重试: ${e.message}`, { module: 'mall', event: '稀有商店', result: 'error', trigger: reason });
+        else if (!st) log('商城', `稀有商店处理失败: ${e.message}`, { module: 'mall', event: '稀有商店', result: 'error', trigger: reason });
         return { ok: false, reason: e.message };
     }
 }
@@ -759,6 +824,11 @@ function startDailyRoutineTimer() {
     // 有新码/新账号时才真正发请求, 所以频率不敏感)
     workerScheduler.setIntervalTask('gift_code_interval', 30 * 60 * 1000, () => {
         runGiftCodes('interval').catch(() => null);
+    }, { preventOverlap: true });
+    // 稀有商店: 每 30 分钟自查一次。本周买完(weekDone)直接短路, 零请求;
+    // 周一 00:00 重置后第一轮自查就会把新一周的种子买掉。
+    workerScheduler.setIntervalTask('refresh_shop_interval', 30 * 60 * 1000, () => {
+        runRefreshShop('interval').catch(() => null);
     }, { preventOverlap: true });
     // 牧歌初启(11-17 新活动): 每 20 分钟自查一次(档位/任务是进度驱动, 中途达标要及时领)
     // 活动时间窗外 runMuge 直接跳过, 不发请求。
@@ -1229,6 +1299,13 @@ function applyRuntimeConfig(snapshot, syncNow = false) {
     if (snapshot && Object.prototype.hasOwnProperty.call(snapshot, 'giftCodes')) {
         workerScheduler.setTimeoutTask('gift_code_immediate', 1200, () => {
             if (canRunTasks()) runGiftCodes('config_changed').catch(() => null);
+        });
+    }
+
+    // 稀有商店: 保存设置后立即买一轮(本周已买完则零请求直接返回)
+    if (snapshot && Object.prototype.hasOwnProperty.call(snapshot, 'refreshShopEnabled')) {
+        workerScheduler.setTimeoutTask('refresh_shop_immediate', 1600, () => {
+            if (canRunTasks()) runRefreshShop('config_changed').catch(() => null);
         });
     }
 
@@ -2013,6 +2090,12 @@ async function handleApiCall(msg) {
                 break;
             case 'redeemGiftCodes':
                 result = await runGiftCodes('manual', { force: true });
+                break;
+            case 'getRefreshShopStatus':
+                result = refreshShop.getRefreshShopStatus();
+                break;
+            case 'runRefreshShop':
+                result = await runRefreshShop('manual', { force: true });
                 break;
             case 'getMilkTeaStatus': {
                 // 页面顶部要展示: 店铺/等级/累计营业额/待领取收益/奶茶券余额

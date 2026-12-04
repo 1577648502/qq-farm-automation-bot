@@ -2399,6 +2399,10 @@ app.use('/api', (req, res, next) => {
             const giftCodeCfg = (id && typeof store.getGiftCodeConfig === 'function')
                 ? store.getGiftCodeConfig(id)
                 : { enabled: true, codes: [] };
+            // 稀有商店(2026-12-04): 只买金币位 + 看广告刷新
+            const refreshShopCfg = (id && typeof store.getRefreshShopConfig === 'function')
+                ? store.getRefreshShopConfig(id)
+                : { enabled: true, buyWithDiamond: false, adRefresh: true, maxGoldPerSlot: 0, maxRounds: 2 };
             const milkTeaCfg = (id && typeof store.getMilkTeaConfig === 'function')
                 ? store.getMilkTeaConfig(id)
                 : { enabled: true, cashier: true, craft: true, speaker: false, storeName: '奶茶小铺', hireGids: [], autoHire: false, autoTask: false, autoInteract: false, autoWage: true, autoBuySeed: false, autoUpgrade: true, seedBuyCount: 1, interactType: 2 };
@@ -2505,6 +2509,12 @@ app.use('/api', (req, res, next) => {
                     // 口令码(内置码 + 自加码, 每个码每账号只兑一次)
                     giftCodeEnabled: giftCodeCfg.enabled,
                     giftCodes: giftCodeCfg.codes,
+                    // 稀有商店(2026-12-04)
+                    refreshShopEnabled: refreshShopCfg.enabled,
+                    refreshShopBuyWithDiamond: refreshShopCfg.buyWithDiamond,
+                    refreshShopAdRefresh: refreshShopCfg.adRefresh,
+                    refreshShopMaxGoldPerSlot: refreshShopCfg.maxGoldPerSlot,
+                    refreshShopMaxRounds: refreshShopCfg.maxRounds,
                     // 自动卖果实时是否连黄金果实一起卖
                     sellGoldenFruit: (id && typeof store.getSellGoldenFruit === 'function') ? store.getSellGoldenFruit(id) : false,
                     // 以薯换福
@@ -3534,6 +3544,23 @@ app.use('/api', (req, res, next) => {
         if (!id) return res.status(400).json({ ok: false, error: '缺少账号 ID' });
         if (!checkAccountAccess(req, id)) return res.status(403).json({ ok: false, error: '无权访问此账号' });
         try { res.json({ ok: true, data: await provider.redeemGiftCodes(id) }); }
+        catch (e) { res.json({ ok: false, error: e.message }); }
+    });
+
+    // ===== 稀有商店(2026-12-04 抓包: shop_type=8, 每周一 00:00 重置) =====
+    app.get('/api/refresh-shop/status', async (req, res) => {
+        const id = getAccId(req);
+        if (!id) return res.status(400).json({ ok: false, error: '缺少账号 ID' });
+        if (!checkAccountAccess(req, id)) return res.status(403).json({ ok: false, error: '无权访问此账号' });
+        try { res.json({ ok: true, data: await provider.getRefreshShopStatus(id) }); }
+        catch (e) { res.json({ ok: false, error: e.message }); }
+    });
+
+    app.post('/api/refresh-shop/run', async (req, res) => {
+        const id = getAccId(req);
+        if (!id) return res.status(400).json({ ok: false, error: '缺少账号 ID' });
+        if (!checkAccountAccess(req, id)) return res.status(403).json({ ok: false, error: '无权访问此账号' });
+        try { res.json({ ok: true, data: await provider.runRefreshShop(id) }); }
         catch (e) { res.json({ ok: false, error: e.message }); }
     });
 

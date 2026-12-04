@@ -171,6 +171,14 @@ async function loadProto() {
     types.GoodsInfo = root.lookupType('gamepb.shoppb.GoodsInfo');
     types.BuyGoodsRequest = root.lookupType('gamepb.shoppb.BuyGoodsRequest');
     types.BuyGoodsReply = root.lookupType('gamepb.shoppb.BuyGoodsReply');
+    // 稀有(刷新)商店 shop_type=8: 2026-12-04 抓包 20261204-210625_新活动
+    types.RefreshShopInfoRequest = root.lookupType('gamepb.shoppb.RefreshShopInfoRequest');
+    types.RefreshShopInfoReply = root.lookupType('gamepb.shoppb.RefreshShopInfoReply');
+    types.RefreshShopGoods = root.lookupType('gamepb.shoppb.RefreshShopGoods');
+    types.RefreshShopRefreshOption = root.lookupType('gamepb.shoppb.RefreshShopRefreshOption');
+    types.RefreshShopReset = root.lookupType('gamepb.shoppb.RefreshShopReset');
+    types.RefreshShopBuyRequest = root.lookupType('gamepb.shoppb.RefreshShopBuyRequest');
+    types.RefreshShopBuyReply = root.lookupType('gamepb.shoppb.RefreshShopBuyReply');
     types.GetMonthCardInfosRequest = root.lookupType('gamepb.mallpb.GetMonthCardInfosRequest');
     types.GetMonthCardInfosReply = root.lookupType('gamepb.mallpb.GetMonthCardInfosReply');
     types.ClaimMonthCardRewardRequest = root.lookupType('gamepb.mallpb.ClaimMonthCardRewardRequest');

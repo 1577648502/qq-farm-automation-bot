@@ -351,6 +351,12 @@ const DEFAULT_ACCOUNT_CONFIG = {
     // ===== 口令码(2026-12-04): 内置码 + 用户自加码, 每个码每账号只兑一次 =====
     giftCodeEnabled: true,            // 自动兑换口令码(领过的落盘, 永不重发)
     giftCodes: [],                    // 用户自己加的口令码(内置码在 services/gift-code.js)
+    // ===== 稀有商店(2026-12-04 抓包: shop_type=8, 每周一 00:00 重置) =====
+    refreshShopEnabled: true,         // 自动买稀有种子(只买金币位)
+    refreshShopBuyWithDiamond: false, // 钻石位也买(默认关: 用户定案钻石不买)
+    refreshShopAdRefresh: true,       // 用「看广告」刷新(每周 1 次; 钻石刷新不做)
+    refreshShopMaxGoldPerSlot: 0,     // 单格金币上限(0=不限)
+    refreshShopMaxRounds: 2,          // 最多买到第几轮(1=只买首轮, 2=首轮+广告刷新)
     // ===== 以薯换福(2026-11-25 新活动) =====
     mapleEnabled: true,               // 自动流程总开关(领种子 + 卖蜜薯)
     mapleSell: true,                  // 自动卖蜜薯到自己摊位(服务端算价, 24:00 清仓价 80金 不划算 → 应天卖光)
@@ -525,6 +531,12 @@ function cloneAccountConfig(base = DEFAULT_ACCOUNT_CONFIG) {
         // 口令码
         giftCodeEnabled: base.giftCodeEnabled === undefined ? true : !!base.giftCodeEnabled,
         giftCodes: normalizeGiftCodes(base.giftCodes),
+        // 稀有商店(2026-12-04): 只买金币位 + 看广告刷新
+        refreshShopEnabled: base.refreshShopEnabled === undefined ? true : !!base.refreshShopEnabled,
+        refreshShopBuyWithDiamond: !!base.refreshShopBuyWithDiamond,
+        refreshShopAdRefresh: base.refreshShopAdRefresh === undefined ? true : !!base.refreshShopAdRefresh,
+        refreshShopMaxGoldPerSlot: Math.max(0, Math.min(100000000, Number(base.refreshShopMaxGoldPerSlot) || 0)),
+        refreshShopMaxRounds: Math.max(1, Math.min(3, Number(base.refreshShopMaxRounds) || 2)),
     };
 }
 
@@ -609,6 +621,23 @@ function normalizeAccountConfig(input, fallback = accountFallbackConfig) {
     }
     if (src.giftCodes !== undefined && src.giftCodes !== null) {
         cfg.giftCodes = normalizeGiftCodes(src.giftCodes);
+    }
+
+    // 稀有商店(2026-12-04)
+    if (src.refreshShopEnabled !== undefined && src.refreshShopEnabled !== null) {
+        cfg.refreshShopEnabled = !!src.refreshShopEnabled;
+    }
+    if (src.refreshShopBuyWithDiamond !== undefined && src.refreshShopBuyWithDiamond !== null) {
+        cfg.refreshShopBuyWithDiamond = !!src.refreshShopBuyWithDiamond;
+    }
+    if (src.refreshShopAdRefresh !== undefined && src.refreshShopAdRefresh !== null) {
+        cfg.refreshShopAdRefresh = !!src.refreshShopAdRefresh;
+    }
+    if (src.refreshShopMaxGoldPerSlot !== undefined && src.refreshShopMaxGoldPerSlot !== null) {
+        cfg.refreshShopMaxGoldPerSlot = Math.max(0, Math.min(100000000, Number(src.refreshShopMaxGoldPerSlot) || 0));
+    }
+    if (src.refreshShopMaxRounds !== undefined && src.refreshShopMaxRounds !== null) {
+        cfg.refreshShopMaxRounds = Math.max(1, Math.min(3, Number(src.refreshShopMaxRounds) || 2));
     }
 
     if (src.friendQuietHours && typeof src.friendQuietHours === 'object') {
@@ -1060,6 +1089,11 @@ function getConfigSnapshot(accountId) {
         adGiftEnabled: cfg.adGiftEnabled === undefined ? true : !!cfg.adGiftEnabled,
         giftCodeEnabled: cfg.giftCodeEnabled === undefined ? true : !!cfg.giftCodeEnabled,
         giftCodes: [...(cfg.giftCodes || [])],
+        refreshShopEnabled: cfg.refreshShopEnabled === undefined ? true : !!cfg.refreshShopEnabled,
+        refreshShopBuyWithDiamond: !!cfg.refreshShopBuyWithDiamond,
+        refreshShopAdRefresh: cfg.refreshShopAdRefresh === undefined ? true : !!cfg.refreshShopAdRefresh,
+        refreshShopMaxGoldPerSlot: Math.max(0, Math.min(100000000, Number(cfg.refreshShopMaxGoldPerSlot) || 0)),
+        refreshShopMaxRounds: Math.max(1, Math.min(3, Number(cfg.refreshShopMaxRounds) || 2)),
         mapleEnabled: cfg.mapleEnabled === undefined ? true : !!cfg.mapleEnabled,
         mapleSell: cfg.mapleSell === undefined ? true : !!cfg.mapleSell,
         mapleSellMinTier: Number(cfg.mapleSellMinTier) || 0,
@@ -1156,6 +1190,12 @@ const ACCOUNT_CONFIG_NORMALIZERS = {
     // 口令码(用户自加列表; 内置码不落配置)
     giftCodeEnabled: asBool,
     giftCodes: (input) => normalizeGiftCodes(input),
+    // 稀有商店(2026-12-04)
+    refreshShopEnabled: asBool,
+    refreshShopBuyWithDiamond: asBool,
+    refreshShopAdRefresh: asBool,
+    refreshShopMaxGoldPerSlot: (input) => Math.max(0, Math.min(100000000, Number(input) || 0)),
+    refreshShopMaxRounds: (input) => Math.max(1, Math.min(3, Number(input) || 2)),
 
     // 奶茶热销中
     milkTeaEnabled: asBool,
@@ -1863,6 +1903,18 @@ function getGiftCodeConfig(accountId) {
     };
 }
 
+/** 稀有商店(shop_type=8): 只买金币位 + 看广告刷新 */
+function getRefreshShopConfig(accountId) {
+    const cfg = (typeof getConfigSnapshot === 'function' ? getConfigSnapshot(accountId) : (globalConfig.accountConfig || {})) || {};
+    return {
+        enabled: cfg.refreshShopEnabled === undefined ? true : !!cfg.refreshShopEnabled,
+        buyWithDiamond: !!cfg.refreshShopBuyWithDiamond,
+        adRefresh: cfg.refreshShopAdRefresh === undefined ? true : !!cfg.refreshShopAdRefresh,
+        maxGoldPerSlot: Math.max(0, Math.min(100000000, Number(cfg.refreshShopMaxGoldPerSlot) || 0)),
+        maxRounds: Math.max(1, Math.min(3, Number(cfg.refreshShopMaxRounds) || 2)),
+    };
+}
+
 function getMapleConfig(accountId) {
     const cfg = (typeof getConfigSnapshot === 'function' ? getConfigSnapshot(accountId) : (globalConfig.accountConfig || {})) || {};
     return {
@@ -1940,6 +1992,7 @@ module.exports = {
     getSellGoldenFruit,
     getAdGiftEnabled,
     getGiftCodeConfig,
+    getRefreshShopConfig,
     getMapleConfig,
     getBagSeedPriority,
     getBagSeedFallbackStrategy,

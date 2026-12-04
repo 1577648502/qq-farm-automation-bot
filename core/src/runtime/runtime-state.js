@@ -69,6 +69,22 @@ function createRuntimeState(options) {
             giftCodes: (typeof store.getGiftCodeConfig === 'function'
                 ? store.getGiftCodeConfig(accountId).codes
                 : []),
+            // 稀有商店(2026-12-04): 同上, 不下发就"保存了不生效"
+            refreshShopEnabled: (typeof store.getRefreshShopConfig === 'function'
+                ? store.getRefreshShopConfig(accountId).enabled
+                : true),
+            refreshShopBuyWithDiamond: (typeof store.getRefreshShopConfig === 'function'
+                ? store.getRefreshShopConfig(accountId).buyWithDiamond
+                : false),
+            refreshShopAdRefresh: (typeof store.getRefreshShopConfig === 'function'
+                ? store.getRefreshShopConfig(accountId).adRefresh
+                : true),
+            refreshShopMaxGoldPerSlot: (typeof store.getRefreshShopConfig === 'function'
+                ? store.getRefreshShopConfig(accountId).maxGoldPerSlot
+                : 0),
+            refreshShopMaxRounds: (typeof store.getRefreshShopConfig === 'function'
+                ? store.getRefreshShopConfig(accountId).maxRounds
+                : 2),
             __revision: configRevision,
         };
     }

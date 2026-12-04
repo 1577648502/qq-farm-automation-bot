@@ -120,6 +120,11 @@ export interface SettingsState {
   adGiftEnabled: boolean
   giftCodeEnabled: boolean
   giftCodes: string[]
+  refreshShopEnabled: boolean
+  refreshShopBuyWithDiamond: boolean
+  refreshShopAdRefresh: boolean
+  refreshShopMaxGoldPerSlot: number
+  refreshShopMaxRounds: number
   mapleEnabled: boolean
   mapleSell: boolean
   mapleSellMinTier: number
@@ -194,6 +199,11 @@ function createDefaultSettings(): SettingsState {
     adGiftEnabled: true,
     giftCodeEnabled: true,
     giftCodes: [],
+    refreshShopEnabled: true,
+    refreshShopBuyWithDiamond: false,
+    refreshShopAdRefresh: true,
+    refreshShopMaxGoldPerSlot: 0,
+    refreshShopMaxRounds: 2,
     mapleEnabled: true,
     mapleSell: true,
     mapleSellMinTier: 3,
@@ -376,6 +386,11 @@ export const useSettingStore = defineStore('setting', () => {
       settings.value.adGiftEnabled = d.adGiftEnabled ?? true
       settings.value.giftCodeEnabled = d.giftCodeEnabled ?? true
       settings.value.giftCodes = Array.isArray(d.giftCodes) ? d.giftCodes : []
+      settings.value.refreshShopEnabled = d.refreshShopEnabled ?? true
+      settings.value.refreshShopBuyWithDiamond = !!d.refreshShopBuyWithDiamond
+      settings.value.refreshShopAdRefresh = d.refreshShopAdRefresh ?? true
+      settings.value.refreshShopMaxGoldPerSlot = Math.max(0, Number(d.refreshShopMaxGoldPerSlot) || 0)
+      settings.value.refreshShopMaxRounds = Math.max(1, Math.min(3, Number(d.refreshShopMaxRounds) || 2))
       settings.value.mapleEnabled = d.mapleEnabled ?? true
       settings.value.mapleSell = d.mapleSell ?? true
       settings.value.mapleSellMinTier = Number(d.mapleSellMinTier) || 3 // 缺省=只卖超高价
@@ -474,6 +489,12 @@ export const useSettingStore = defineStore('setting', () => {
         // 口令码(2026-12-04) —— 漏发就保存不了(与 maple* 同坑)
         giftCodeEnabled: newSettings.giftCodeEnabled,
         giftCodes: newSettings.giftCodes || [],
+        // 稀有商店(2026-12-04) —— 漏发就保存不了(同 giftCode 的坑)
+        refreshShopEnabled: newSettings.refreshShopEnabled,
+        refreshShopBuyWithDiamond: newSettings.refreshShopBuyWithDiamond,
+        refreshShopAdRefresh: newSettings.refreshShopAdRefresh,
+        refreshShopMaxGoldPerSlot: Number(newSettings.refreshShopMaxGoldPerSlot) || 0,
+        refreshShopMaxRounds: Number(newSettings.refreshShopMaxRounds) || 2,
         // 以薯换福 —— 漏发就不会保存(与牧场幼崽策略同坑)
         mapleEnabled: newSettings.mapleEnabled,
         mapleSell: newSettings.mapleSell,

@@ -112,3 +112,58 @@ message LimitText {
     string text = 1;
     // 2 未解析
 }
+
+// ============ 稀有(刷新)商店 shop_type=8 ============
+// 2026-12-04 抓包 `20261204-210625_新活动` 逐字节实证:
+//   查询 上行 08 08 (就 2 字节)
+//   购买 上行 08 08 10 <轮> 18 <槽> 20 <数量>
+//   查询回包 08 01 12 11 08 01 10 ae a4 01 18 04 20 e9 07 28 c0 b8 02 38 04 ...
+//   → round=1, 格1 {item 21038 香彩雀种子, 4 个, 金币, 总价 40000*4=160000}
+message RefreshShopInfoRequest {
+    int64 shop_type = 1;             // 抓包恒 8 (稀有)
+}
+
+message RefreshShopGoods {
+    int64 slot = 1;                  // 槽位 1..4
+    int64 item_id = 2;               // 物品ID
+    int64 remain = 3;                // 剩余可买数量; 买光后这条字段直接消失
+    int64 price_id = 4;              // 货币ID 1001=金币 1004=钻石
+    int64 price = 5;                 // **本格总价**(不是单价): 4 个 × 40000 = 160000
+    int64 count = 7;                 // 本格数量
+    string discount = 8;             // 折扣展示串(如 "7.5")
+}
+
+message RefreshShopRefreshOption {
+    int64 kind = 1;                  // 1=看广告(广告位见 ad_unit_id) 2=钻石
+    int64 used = 2;                  // 本周已用次数(用过之后才出现)
+    int64 limit_count = 3;           // 本周上限
+    corepb.Item cost = 4;            // 钻石刷新消耗 {1:1004, 2:30}
+}
+
+message RefreshShopReset {
+    int64 used_refresh = 3;          // 刷新次数(推送里出现)
+    int64 next_reset_time = 4;       // 下次重置秒级时间戳: 抓包 1796572800 = 2026-12-07(周一) 00:00 CST
+}
+
+message RefreshShopInfoReply {
+    int64 round = 1;                 // 当前轮次 1/2/3
+    repeated RefreshShopGoods goods_list = 2;
+    repeated RefreshShopRefreshOption refresh_options = 3;
+    RefreshShopReset reset = 4;
+    int64 ad_ready = 5;              // 抓包 1, 只在首次查询出现
+    int64 ad_unit_id = 6;            // 抓包 10002 = 刷新广告位
+}
+
+message RefreshShopBuyRequest {
+    int64 shop_type = 1;             // 8
+    int64 round = 2;                 // 当前轮次(InfoReply.round)
+    int64 slot = 3;                  // 槽位
+    int64 count = 4;                 // 购买数量(抓包 = 本格数量, 一次买光)
+}
+
+message RefreshShopBuyReply {
+    RefreshShopGoods goods = 1;      // 更新后的本格(售罄后 remain 消失)
+    corepb.Item get_item = 2;        // 到手物品 {1:itemId, 2:数量, 6:序号}
+    corepb.Item cost_item = 3;       // 本次花费 {1:币种, 2:金额}(抓包 金币 160000)
+    RefreshShopReset reset = 4;
+}
