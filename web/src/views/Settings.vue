@@ -1738,7 +1738,8 @@ async function giftCodeAction() {
   giftCodeBusy.value = true
   giftCodeResult.value = ''
   try {
-    const res = await api.post('/api/gift-code/redeem', {}, { headers: { 'x-account-id': accountId }, timeout: 90000 })
+    // 码之间有 9~14s 间隔(服务端按时间窗限流), 一次最多 10 个 → 最坏 ~150s
+    const res = await api.post('/api/gift-code/redeem', {}, { headers: { 'x-account-id': accountId }, timeout: 240000 })
     const d = res.data?.data || {}
     if (apiError(res, res.data?.data)) {
       giftCodeResult.value = apiError(res, res.data?.data) || '失败'

@@ -399,6 +399,11 @@ async function runGiftCodes(reason = 'interval', opts = {}) {
                 detail: r.failed.map(f => f.error).join(' | ').slice(0, 300),
             });
         }
+        if (r.rateLimited && r.rateLimited.length) {
+            log('系统', `口令码: 服务端限流(操作过于频繁)，本轮收手，剩下的下一轮再兑 (${r.rateLimited[0]} 等 ${r.rateLimited.length} 个)`, {
+                module: 'system', event: '口令码', result: 'skip', trigger: reason,
+            });
+        }
         if (r.stopped === 'queue_full') {
             log('系统', '口令码: 请求队列已满，剩下的下一轮再兑', { module: 'system', event: '口令码', result: 'skip', trigger: reason });
         }

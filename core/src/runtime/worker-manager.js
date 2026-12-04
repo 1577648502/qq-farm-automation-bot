@@ -437,12 +437,13 @@ function createWorkerManager(options) {
             // 超时处理
             // claimAdGift 要等满 30+ 秒(对齐"看广告"时长), 放宽到 60s; refreshCode 45s
             // sellMaplePotato 要读背包 + 可能补好几刀(每刀 300ms 节流), 给 60s
-            // redeemGiftCodes 逐个兑码, 码之间隔 1.5~2.6s, 一次最多 20 个 → 给 60s
+            // redeemGiftCodes 逐个兑码, 码之间隔 9~14s(对齐官方客户端, 更快会撞 1048006 限流),
+            // 一次最多 10 个 → 最坏 ~140s, 给 300s
         const timeoutMs = method === 'refreshCode' ? 45000
             : (method === 'claimAdGift' ? 60000
                 : (method === 'reportMapleShare' ? 30000
                     : (method === 'sellMaplePotato' ? 60000
-                        : (method === 'redeemGiftCodes' ? 60000 : 10000))));
+                        : (method === 'redeemGiftCodes' ? 300000 : 10000))));
             managerScheduler.setTimeoutTask(`api_timeout_${accountId}_${id}`, timeoutMs, () => {
                 if (worker.requests.has(id)) {
                     worker.requests.delete(id);

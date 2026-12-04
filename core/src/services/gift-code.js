@@ -9,6 +9,7 @@
  *        error_code = 0        → 兑换成功
  *        error_code = 1048002  → 礼包码无效或不存在(码错/过期)
  *        error_code = 1048004  → 该账号兑换次数已达上限(=该码本账号已兑过)
+ *        error_code = 1048006  → 操作过于频繁(限流) —— **不是失败**: 不落盘, 保持 pending
  *        成功帧紧跟一条 gamepb.emailpb.NewEmailNotify → **奖励走游戏邮件**
  *        (email.js 的自动领取会拿到, 本服务不需要处理发奖)
  *
@@ -35,14 +36,22 @@ const REDEEM_METHOD = 'RedeemGiftCode';
 
 // GateMessage.meta.error_code 语义
 const EC_OK = 0;
-const EC_INVALID = 1048002;   // 礼包码无效或不存在
-const EC_ALREADY = 1048004;   // 该账号兑换次数已达上限 (该码已兑过)
+const EC_INVALID = 1048002;      // 礼包码无效或不存在
+const EC_ALREADY = 1048004;      // 该账号兑换次数已达上限 (该码已兑过)
+// ⭐ 2026-12-04 线上实测(账号 2): 间隔 1.5~2.6s 连兑 → 第 3 个码起全是
+//   `code=1048006 操作过于频繁，请稍后再试`。官方客户端这 5 个码的间隔是
+//   10s/13s/15s/14s/13s —— 服务端按时间窗限流, 所以这里对齐 9~14s。
+const EC_TOO_FREQUENT = 1048006; // 操作过于频繁(限流, 不是失败: 保持 pending 下轮再兑)
 
 /** 单次跑最多处理多少个码(防手滑粘几百行把请求队列打满) */
-const MAX_CODES_PER_RUN = 20;
-/** 每个码之间的间隔(官方客户端 4~13s 一个; 这里取 1.5~2.6s, 只兑几个码, 不需要那么慢) */
-const CODE_GAP_MIN_MS = 1500;
-const CODE_GAP_MAX_MS = 2600;
+const MAX_CODES_PER_RUN = 10;
+/**
+ * 每码间隔: 默认 9~14s(对齐官方客户端 10~15s)。
+ * 测试/调试用 FARM_GIFT_CODE_GAP_MS 固定间隔(0 = 不等待)。
+ */
+const GAP_ENV = process.env.FARM_GIFT_CODE_GAP_MS;
+const CODE_GAP_MIN_MS = GAP_ENV !== undefined ? Math.max(0, Number(GAP_ENV) || 0) : 9000;
+const CODE_GAP_MAX_MS = GAP_ENV !== undefined ? CODE_GAP_MIN_MS : 14000;
 /** status=error 的码最多重试次数 */
 const MAX_ERROR_RETRIES = 3;
 /** 兑换请求超时(和其它业务接口一致) */
@@ -65,6 +74,7 @@ const STATUS_OK = 'ok';           // 兑换成功
 const STATUS_ALREADY = 'already'; // 服务端说本账号已兑过
 const STATUS_INVALID = 'invalid'; // 码无效/过期
 const STATUS_ERROR = 'error';     // 网络/未知错误, 可重试
+const STATUS_TOO_FREQUENT = 'too_frequent'; // 服务端限流(1048006): 不落盘, 保持 pending
 
 const SETTLED_STATUSES = new Set([STATUS_OK, STATUS_ALREADY, STATUS_INVALID]);
 
@@ -198,6 +208,7 @@ async function redeemOne(code) {
         const errorMessage = String((e && e.message) || e || '');
         if (errorCode === EC_INVALID) return { status: STATUS_INVALID, errorCode, errorMessage };
         if (errorCode === EC_ALREADY) return { status: STATUS_ALREADY, errorCode, errorMessage };
+        if (errorCode === EC_TOO_FREQUENT) return { status: STATUS_TOO_FREQUENT, errorCode, errorMessage };
         throw Object.assign(e instanceof Error ? e : new Error(errorMessage), { errorCode, errorMessage });
     }
 }
@@ -237,6 +248,7 @@ async function doRunGiftCodes(opts = {}) {
         already: [],
         invalid: [],
         failed: [],
+        rateLimited: [],
         skipped: '',
         stopped: '',
     };
@@ -251,7 +263,9 @@ async function doRunGiftCodes(opts = {}) {
     }
 
     let alreadyStreak = 0;
-    for (const item of pending.slice(0, MAX_CODES_PER_RUN)) {
+    const batch = pending.slice(0, MAX_CODES_PER_RUN);
+    for (let bi = 0; bi < batch.length; bi += 1) {
+        const item = batch[bi];
         let res;
         try {
             res = await redeemOne(item.code);
@@ -271,6 +285,13 @@ async function doRunGiftCodes(opts = {}) {
             };
             out.failed.push({ code: item.code, error: state.codes[item.code].errorMessage });
             continue;
+        }
+
+        // 限流: 不算失败、不落盘(不消耗重试次数), 本轮直接收手, 下轮再兑这个码
+        if (res.status === STATUS_TOO_FREQUENT) {
+            out.rateLimited.push(item.code);
+            out.stopped = 'rate_limited';
+            break;
         }
 
         state.codes[item.code] = {
@@ -297,7 +318,7 @@ async function doRunGiftCodes(opts = {}) {
             out.invalid.push(item.code);
         }
 
-        if (item !== pending[pending.length - 1]) await sleep(randomGapMs());
+        if (bi < batch.length - 1) await sleep(randomGapMs());
     }
 
     writeState(accountId, state);
@@ -339,5 +360,5 @@ module.exports = {
     runGiftCodes,
     getGiftCodeStatus,
     // 测试用
-    __internal: { normalizeCode, isPending, collectCandidates, stateFile, readState, writeState, STATUS_OK, STATUS_ALREADY, STATUS_INVALID, STATUS_ERROR },
+    __internal: { normalizeCode, isPending, collectCandidates, stateFile, readState, writeState, STATUS_OK, STATUS_ALREADY, STATUS_INVALID, STATUS_ERROR, STATUS_TOO_FREQUENT },
 };

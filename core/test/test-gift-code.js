@@ -25,6 +25,8 @@ const SB = setupSandbox();
 const { section, check, finish } = createChecker();
 const ACC = 'gift-code-test';
 process.env.FARM_ACCOUNT_ID = ACC;
+// 线上码间隔 9~14s(对齐官方客户端), 测试里关掉等待
+process.env.FARM_GIFT_CODE_GAP_MS = '0';
 const DATA_DIR = isolateDataDir(SB, 'gift-code-test');
 
 const net = require(`${SB}/src/utils/network`);
@@ -167,7 +169,31 @@ const setCodes = (codes) => store.applyConfigSnapshot({ giftCodes: codes }, { ac
         check('总请求数 = 内置 + 1', calls.length === gc.DEFAULT_GIFT_CODES.length + 1, calls.length);
     }
 
-    section('7. 关闭开关时不发请求; force 不影响已领过的码');
+    section('7. 1048006 限流: 不落盘、保持 pending、本轮收手');
+    {
+        resetState();
+        setCodes([]);
+        let n = 0;
+        nextResponder = () => {
+            n += 1;
+            if (n >= 2) return { throw: 'gamepb.giftcode.GiftCodeService.RedeemGiftCode 错误: code=1048006 操作过于频繁，请稍后再试' };
+            return { ok: true };
+        };
+        const r = await gc.runGiftCodes({ reason: 'test' });
+        check('第一个成功', r.redeemed.length === 1, r.redeemed);
+        check('stopped=rate_limited', r.stopped === 'rate_limited', r.stopped);
+        check('限流的码不算失败', r.failed.length === 0, r.failed);
+        check('限流的码没落盘(保持 pending)', statusOf(gc.DEFAULT_GIFT_CODES[1]) === undefined, statusOf(gc.DEFAULT_GIFT_CODES[1]));
+        check('限流不消耗重试次数', r.pending === gc.DEFAULT_GIFT_CODES.length - 1, r.pending);
+
+        // 下一轮(不限流)能接着兑
+        nextResponder = () => ({ ok: true });
+        const r2 = await gc.runGiftCodes({ reason: 'test' });
+        check('下一轮把剩下的兑完',
+            r2.redeemed.length === gc.DEFAULT_GIFT_CODES.length - 1, r2.redeemed.length);
+    }
+
+    section('8. 关闭开关时不发请求; force 不影响已领过的码');
     {
         resetState();
         setCodes([]);
@@ -186,7 +212,7 @@ const setCodes = (codes) => store.applyConfigSnapshot({ giftCodes: codes }, { ac
         store.applyConfigSnapshot({ giftCodeEnabled: true }, { accountId: ACC, persist: false });
     }
 
-    section('8. 状态接口: 每个码都有状态与来源');
+    section('9. 状态接口: 每个码都有状态与来源');
     {
         const st = gc.getGiftCodeStatus();
         check('包含 5 个内置码', st.codes.filter(c => c.source === 'builtin').length === gc.DEFAULT_GIFT_CODES.length);
