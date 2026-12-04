@@ -137,6 +137,26 @@ const MALL = 'gamepb.mallpb.MallService.GetMallListBySlotType';
             { hex, len: sent.body.length });
     }
 
+    section('2b. 2026-12-04 新回包: #6 是 23B 广告位 key(不是 AdUnit 消息)');
+    {
+        // 线上真实回包(抓包 20261204-210625_新活动 seq78): 179B,
+        // #1 token(32B) / #3 payload(116B) / #4 = 1 / #6 = "adunit-233af002a68e05c1"(23B)
+        // 之前 proto 把 #6 写成 `AdUnit unit` → 这段 ASCII 被当消息解 →
+        //   `index out of range: 179 + 8 > 179`, RequestAd 拿不到 token(次数还照扣)。
+        const HEX = '0a203366623064653361663965643437366161326530303664376635653366376663'
+            + '1a7465794a7563794936496e4279623251694c434a7a646e49694f694a6e5957316c63335a7949697769644773694f69497a5a6d49775a47557a595759355a5751304e7a5a6859544a6c4d4441325a44646d4e57557a5a6a646d59794973496d64705a4349364d5449794f54497a4d5463324d33303d'
+            + '2001'
+            + '32176164756e69742d32333361663030326136386530356331';
+        const r = types.RequestAdReply.decode(Buffer.from(HEX, 'hex'));
+        check('能解出来(不再抛 index out of range)', !!r, !!r);
+        check('token 32 字节', Buffer.from(r.token || []).length === 32, Buffer.from(r.token || []).length);
+        check('payload 116B', Buffer.from(r.ad_payload || []).length === 116, Buffer.from(r.ad_payload || []).length);
+        check('field4 = 1', Number(r.field4) === 1, Number(r.field4));
+        check('unit_key = adunit-233af002a68e05c1',
+            Buffer.from(r.unit_key || []).toString() === 'adunit-233af002a68e05c1',
+            Buffer.from(r.unit_key || []).toString());
+    }
+
     section('3. 每日额度(以商城接口为准)');
     {
         const q = await adGift.getAdGiftQuota();

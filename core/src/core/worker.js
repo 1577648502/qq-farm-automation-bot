@@ -446,6 +446,16 @@ async function runRefreshShop(reason = 'interval', opts = {}) {
                 bought: r.bought, goldBefore: r.goldBefore, goldAfter: r.goldAfter,
             });
         }
+        if (r.shop) {
+            // 一行看清这次查到什么(轮次/商品/刷新状态), 以后排错不用去翻状态文件
+            const goods = (r.shop.goods || []).map((g) => `${g.name}×${g.count}@${g.price}`
+                + `${g.priceId === 1004 ? '钻' : ''}${g.soldOut ? '(已售)' : ''}`).join(' / ');
+            log('商城', `稀有商店: 第${r.shop.round}轮 ${goods || '无商品'}｜看广告刷新 ${r.shop.adOption && r.shop.adOption.left ? '可用' : '已用/无'}`
+                + `${r.shop.adOption && r.shop.adOption.exists ? `(${r.shop.adOption.used}/${r.shop.adOption.limitCount})` : ''}`, {
+                module: 'mall', event: '稀有商店', result: 'ok', trigger: reason,
+                shop: r.shop,
+            });
+        }
         if (r.refreshed && r.refreshed.ok) {
             // 这条日志带着"实测服务端认可的最短等待", 就是跳过广告的真实门槛
             log('商城', `稀有商店: 看广告刷新成功，实测服务端认可等待 ${(r.refreshed.waitedMs / 1000).toFixed(1)}s（之后直接用这个时长）`, {
@@ -453,10 +463,10 @@ async function runRefreshShop(reason = 'interval', opts = {}) {
                 waitedMs: r.refreshed.waitedMs, ladder: r.refreshed.ladder, attempts: r.refreshed.attempts,
             });
         } else if (r.refreshed && !r.refreshed.ok) {
-            log('商城', `稀有商店: 广告刷新失败(已扣本周次数): ${r.refreshed.error || '未知错误'}`, {
+            log('商城', `稀有商店: 广告刷新失败${r.refreshed.assumedUsed !== false ? '(本周次数已算用掉)' : '(请求没发出去)'}: ${r.refreshed.error || '未知错误'}`, {
                 module: 'mall', event: '稀有商店', result: 'error', trigger: reason,
                 stage: r.refreshed.stage, errorCode: r.refreshed.errorCode, waitedMs: r.refreshed.waitedMs,
-                ladder: r.refreshed.ladder, attempts: r.refreshed.attempts,
+                ladder: r.refreshed.ladder, attempts: r.refreshed.attempts, assumedUsed: r.refreshed.assumedUsed,
             });
         }
         if (r.stopped === 'gold_short') {
@@ -469,6 +479,12 @@ async function runRefreshShop(reason = 'interval', opts = {}) {
         }
         if (r.stopped === 'rate_limited') {
             log('商城', '稀有商店: 服务端限流，本轮收手', { module: 'mall', event: '稀有商店', result: 'skip', trigger: reason });
+        }
+        const slotGone = (r.skippedSlots || []).filter((s) => s.reason === 'slot_gone');
+        if (slotGone.length) {
+            log('商城', `稀有商店: ${slotGone.length} 格已售出/轮次已变，之后跳过: ${slotGone.map((s) => s.name).join(' / ')}`, {
+                module: 'mall', event: '稀有商店', result: 'skip', trigger: reason,
+            });
         }
         const buyFailed = (r.skippedSlots || []).filter((s) => s.reason === 'buy_failed');
         if (buyFailed.length) {

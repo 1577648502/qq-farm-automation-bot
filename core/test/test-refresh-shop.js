@@ -332,7 +332,66 @@ const buyHexes = () => calls.filter((c) => c.method === 'RefreshShopBuy').map((c
         }), store.getRefreshShopConfig(ACC));
     }
 
-    section('11. 同一格连续买失败 3 次 → 本周不再试(不会每 30 分钟白刷)');
+    section('11. 线上三坑: 缺 remain=售罄 / 1004017 记没了 / RequestAd 解析失败也算次数已扣');
+    {
+        resetState();
+        calls.length = 0;
+        // ① 回包里没有 #3(remain) = 该格已买掉(账号1 第2轮实测), 不能再买
+        const sold = types.RefreshShopInfoReply.decode(infoReply(2, [
+            { slot: 1, item_id: 21134, count: 6, price_id: GOLD, price: 40000 },      // remain 缺失 → 售罄
+            { slot: 2, item_id: 21032, remain: 1, count: 1, price_id: DIAMOND, price: 12 },
+        ], OPT_AD_USED));
+        const norm = sold.goods_list.map(rs.__internal.normalizeGoods);
+        check('缺 remain → soldOut=true', norm[0].soldOut === true && norm[0].remain === null, norm[0]);
+        check('有 remain → soldOut=false', norm[1].soldOut === false && norm[1].remain === 1, norm[1]);
+
+        // ② 服务端回 1004017 → 记成"没了", 不重试, 也不占 3 次失败额度
+        handler = (service, method) => {
+            if (method === 'RefreshShopInfo') {
+                return { body: infoReply(1, [{ slot: 1, item_id: 21134, remain: 6, count: 6, price_id: GOLD, price: 40000 }], OPT_AD_USED) };
+            }
+            return { throw: 'gamepb.shoppb.ShopService.RefreshShopBuy 错误: code=1004017 该格已售出或不存在' };
+        };
+        const g1 = await rs.runRefreshShop({ reason: 'test' });
+        check('报 slot_gone 而不是 buy_failed', g1.skippedSlots.some((s) => s.reason === 'slot_gone'), g1.skippedSlots);
+        check('1004017 后 weekDone=true', g1.weekDone === true, g1.weekDone);
+        calls.length = 0;
+        const g2 = await rs.runRefreshShop({ reason: 'interval' });
+        check('之后零请求(不会再撞 1004017)', calls.length === 0 && g2.skipped === 'week_done', { calls: calls.length, skipped: g2.skipped });
+
+        // ③ RequestAd 回包解析失败(线上: #6 被当 AdUnit 消息解 → index out of range)
+        resetState();
+        calls.length = 0;
+        handler = (service, method, body) => {
+            if (service === 'gamepb.iaapb.IaaService' && method === 'RequestAd') return { throw: 'index out of range: 179 + 8 > 179' };
+            if (method === 'RefreshShopInfo') {
+                return { body: infoReply(1, [{ slot: 1, item_id: 21134, remain: 6, count: 6, price_id: GOLD, price: 40000 }], OPT_AD_FRESH) };
+            }
+            if (method === 'RefreshShopBuy') {
+                const req = types.RefreshShopBuyRequest.decode(body);
+                return { body: buyReply(21134, req.count, GOLD, 40000) };
+            }
+            return { body: Buffer.alloc(0) };
+        };
+        const rq = await rs.runRefreshShop({ reason: 'test' });
+        check('解析失败也算本周次数已扣', rs.__internal.readState(ACC).adRefreshUsed === true, rs.__internal.readState(ACC).adRefreshUsed);
+        check('结果里带 assumedUsed', rq.refreshed && rq.refreshed.assumedUsed === true, rq.refreshed);
+        // 服务端已经把次数扣了 → 重查时 used=1, 就算还能买别的格也不该再发 RequestAd
+        calls.length = 0;
+        handler = (service, method) => {
+            if (method === 'RefreshShopInfo') {
+                return { body: infoReply(2, [{ slot: 1, item_id: 20108, remain: 12, count: 12, price_id: GOLD, price: 20000 }], OPT_AD_USED) };
+            }
+            return { body: buyReply(20108, 12, GOLD, 20000) };
+        };
+        // 把本地标记抹掉, 只让服务端状态(used=1)来拦 —— 本地标记丢了也不能重发 RequestAd
+        rs.__internal.writeState(ACC, { ...rs.__internal.readState(ACC), adRefreshUsed: false });
+        const g3 = await rs.runRefreshShop({ reason: 'interval', force: true });
+        check('下一轮不再发 RequestAd(服务端 used=1 就够拦)', countCalls('RequestAd') === 0, calls.map((c) => c.method));
+        check('但仍会把新轮金币位买掉', g3.bought.length === 1, g3.bought);
+    }
+
+    section('12. 同一格连续买失败 3 次 → 本周不再试(不会每 30 分钟白刷)');
     {
         resetState();
         calls.length = 0;

@@ -46,6 +46,7 @@ const CURRENCY_GOLD = 1001;
 const CURRENCY_DIAMOND = 1004;
 const EC_TOO_FREQUENT = 1048006;       // 操作过于频繁(限流)
 const EC_AD_NOT_FINISHED = 1044006;    // 广告未观看完成(等得不够久)
+const EC_SLOT_GONE = 1004017;          // 该格已售出或不存在(本格已被买掉/轮次已变)
 
 /** 一周最多买几单(3 轮 × 4 格 = 12, 买满也就这个数) */
 const MAX_BUY_PER_RUN = 12;
@@ -162,16 +163,22 @@ function randomGapMs() {
 // ============ 协议 ============
 
 function normalizeGoods(g) {
+    // 2026-12-04 线上实测: 本格卖光后服务端**不再下发 #3(remain)**
+    //   (抓包买完第1轮后, 买回包 #1 与本格状态都没有 remain; 账号1 第2轮查询里
+    //    已买的 3 格 remain 缺失, 未买的钻石格 remain=1)
+    //   → 之前"缺 remain 就当没卖光"会去重买已买过的格子, 每格白挨一发
+    //     `1004017 该格已售出或不存在`。现在缺 remain 就是售罄。
+    const hasRemain = !!g && Object.prototype.hasOwnProperty.call(g, 'remain');
     return {
         slot: toNum(g && g.slot),
         itemId: toNum(g && g.item_id),
         name: itemName(g && g.item_id),
-        remain: g && Object.prototype.hasOwnProperty.call(g, 'remain') ? toNum(g.remain) : null,
+        remain: hasRemain ? toNum(g.remain) : null,
         count: toNum(g && g.count),
         priceId: toNum(g && g.price_id),
         price: toNum(g && g.price),
         discount: String((g && g.discount) || ''),
-        soldOut: g && Object.prototype.hasOwnProperty.call(g, 'remain') && toNum(g.remain) <= 0,
+        soldOut: !hasRemain || toNum(g.remain) <= 0,
     };
 }
 
@@ -182,6 +189,31 @@ function normalizeOption(o) {
         limitCount: toNum(o && o.limit_count),
         costId: toNum(o && o.cost && o.cost.id),
         costCount: toNum(o && o.cost && o.cost.count),
+    };
+}
+
+/** 广告刷新(方式1)还能不能用 —— 以服务端回包为准(本地 adRefreshUsed 只是防重发) */
+function adOptionState(info) {
+    const o = (info.options || []).find((x) => x.kind === 1);
+    if (!o) return { exists: false, used: 0, limitCount: 0, left: false };
+    return {
+        exists: true,
+        used: o.used,
+        limitCount: o.limitCount,
+        left: o.limitCount <= 0 || o.used < o.limitCount,
+    };
+}
+
+/** 日志/状态接口用的商品快照(不带长字段, 一行能打出来) */
+function snapshotShop(info) {
+    return {
+        round: info.round,
+        goods: (info.goods || []).map((g) => ({
+            slot: g.slot, name: g.name, count: g.count,
+            price: g.price, priceId: g.priceId, remain: g.remain, soldOut: !!g.soldOut,
+        })),
+        adOption: adOptionState(info),
+        nextResetAt: info.nextResetAt,
     };
 }
 
@@ -338,6 +370,7 @@ async function doRunRefreshShop(opts = {}) {
         adUnitId: info.adUnitId,
         at: Date.now(),
     };
+    out.shop = snapshotShop(info);
     writeState(accountId, state);
 
     const maxRounds = Math.max(1, Math.min(3, Number(cfg.maxRounds) || 2));
@@ -352,8 +385,7 @@ async function doRunRefreshShop(opts = {}) {
         if (buyRes.stopped) { out.stopped = buyRes.stopped; break; }
 
         // ② 能不能看广告刷新
-        const adOption = info.options.find((o) => o.kind === 1);
-        const adLeft = !!adOption && (adOption.limitCount <= 0 || adOption.used < adOption.limitCount);
+        const adLeft = adOptionState(info).left;
         const canAd = !!cfg.adRefresh
             && !state.adRefreshUsed
             && adLeft
@@ -371,6 +403,7 @@ async function doRunRefreshShop(opts = {}) {
         info = next;
         out.round = next.round;
         state.lastInfo = { round: next.round, goods: next.goods, options: next.options, adUnitId: next.adUnitId, at: Date.now() };
+        out.shop = snapshotShop(next);
       }
 
     // ③ 收口: 本周该做的都做了吗
@@ -394,6 +427,7 @@ async function buyRoundGoods(info, state, cfg, out, accountId) {
     for (const g of info.goods) {
         if (buysThisRun >= MAX_BUY_PER_RUN) break;
         if (boughtSlots.has(g.slot)) continue;
+        if (rec.gone && rec.gone[g.slot]) continue;
         if (g.soldOut) continue;
         // 同一格连续失败 3 次就放弃(否则每 30 分钟白刷一次失败请求)
         if ((Number(rec.failed[g.slot]) || 0) >= MAX_SLOT_FAILURES) {
@@ -421,6 +455,14 @@ async function buyRoundGoods(info, state, cfg, out, accountId) {
         } catch (e) {
             if (isQueueFullError(e)) return { stopped: 'queue_full' };
             if (parseErrorCode(e) === EC_TOO_FREQUENT) return { stopped: 'rate_limited' };
+            // 1004017 = 该格已售出/轮次已变 → 记成"没了", 别再重试(线上一次 3 格白挨 3 发)
+            if (parseErrorCode(e) === EC_SLOT_GONE) {
+                rec.gone = rec.gone || {};
+                rec.gone[g.slot] = 1;
+                out.skippedSlots.push({ slot: g.slot, itemId: g.itemId, name: g.name, reason: 'slot_gone' });
+                writeState(accountId, state);
+                continue;
+            }
             rec.failed[g.slot] = (Number(rec.failed[g.slot]) || 0) + 1;
             out.skippedSlots.push({
                 slot: g.slot, itemId: g.itemId, name: g.name,
@@ -457,8 +499,20 @@ async function doAdRefresh(info, state, accountId, out) {
         ad = await adGift.requestAd(info.adUnitId || 10002);
     } catch (e) {
         const errorCode = parseErrorCode(e);
-        // RequestAd 失败 = 次数没扣(服务端没受理), 保持 pending, 下周/下轮再试
-        return { ok: false, stage: 'request', errorCode, error: String((e && e.message) || e || ''), waitedMs: 0 };
+        const msg = String((e && e.message) || e || '');
+        // 2026-12-04 线上教训: 回包解析失败 也是"请求已经发出去了"(服务端照扣次数),
+        //   当时没记 used → 每 30 分钟再发一次 RequestAd。只有队列满(请求根本没上车)
+        //   和超过上限(次数已经用掉)之外, 一律当次数已扣, 不再重发。
+        const notSent = isQueueFullError(e) || errorCode === EC_TOO_FREQUENT;
+        if (!notSent) {
+            state.adRefreshUsed = true;
+            state.adRequestError = { at: Date.now(), errorCode, error: msg.slice(0, 200) };
+            writeState(accountId, state);
+        }
+        return {
+            ok: false, stage: 'request', errorCode, error: msg,
+            waitedMs: 0, assumedUsed: !notSent,
+        };
     }
     // 走到这里 = 服务端已扣掉本周刷新次数(抓包: RequestAd 后 0.3s 就推 #3:1)
     state.adRefreshUsed = true;
@@ -482,12 +536,12 @@ function computeWeekDone(info, state, cfg) {
     const rec = state.rounds[roundKey] || { bought: [] };
     const boughtSlots = new Set(rec.bought.map((x) => Number(x)));
     const failed = rec.failed || {};
+    const gone = rec.gone || {};
     const goldSlots = info.goods.filter((g) => g.priceId === CURRENCY_GOLD && !g.soldOut);
-    const goldLeft = goldSlots.some((g) => !boughtSlots.has(g.slot)
+    const goldLeft = goldSlots.some((g) => !boughtSlots.has(g.slot) && !gone[g.slot]
         && (Number(failed[g.slot]) || 0) < MAX_SLOT_FAILURES);
     if (goldLeft) return false;
-    const adOption = info.options.find((o) => o.kind === 1);
-    const adLeft = !!adOption && (adOption.limitCount <= 0 || adOption.used < adOption.limitCount);
+    const adLeft = adOptionState(info).left;
     const roundsUsed = Object.keys(state.rounds).length;
     const maxRounds = Math.max(1, Math.min(3, Number(cfg.maxRounds) || 2));
     // QQ 端没有广告能力 → 不存在"还能刷新", 别每 30 分钟白查一次
@@ -541,5 +595,8 @@ module.exports = {
     runRefreshShop,
     getRefreshShopStatus,
     weekKeyOf,
-    __internal: { readState, writeState, stateFile, emptyState, normalizeGoods, computeWeekDone, reportAdWithLadder },
+    __internal: {
+        readState, writeState, stateFile, emptyState, normalizeGoods, computeWeekDone,
+        reportAdWithLadder, snapshotShop, adOptionState,
+    },
 };

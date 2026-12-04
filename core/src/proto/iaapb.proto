@@ -37,7 +37,12 @@ message RequestAdReply {
   bytes token = 1;       // 实测 32 字节 ASCII(如 f983d17c7c0b457eb6d0454dfb1a251d), 上报时原样带回
   bytes ad_payload = 3;  // 实测 116B, base64 编码的 JSON 广告物料
   int64 field4 = 4;      // 实测 1
-  AdUnit unit = 6;       // 广告位信息(与 GetAdUnits 一致)
+  // 2026-12-04 抓包更正: #6 不是 AdUnit 消息, 就是 23 字节 ASCII 的广告位 key
+  //   (`32 17 61 64 75 6e 69 74 2d 32 33 33 61 66 30 30 32 61 36 38 65 30 35 63 33 31`
+  //    = "adunit-233af002a68e05c31")
+  //   之前写成 `AdUnit unit = 6` 会把这段 ASCII 当消息解 → protobufjs 报
+  //   `index out of range: 179 + 8 > 179`, 整个 RequestAd 因此拿不到 token(weekly 次数还照扣)
+  bytes unit_key = 6;
 }
 
 message ReportAdRequest {
