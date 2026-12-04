@@ -1817,6 +1817,7 @@ async function refreshShopStatusAction(silent = false) {
       if (st.weekKey) parts.push(`本周 ${st.weekKey}`)
       if (st.nextResetAt) parts.push(`下次重置 ${formatResetTime(st.nextResetAt)}`)
       parts.push(st.weekDone ? '本周已买完' : '本周还没买完')
+      if (Number(d.diamond) >= 0 && d.diamond !== undefined) parts.push(`钻石 ${d.diamond}（30 钻可再刷一次，默认不刷）`)
       if (st.adWaitMs) parts.push(`广告刷新实测等待 ${(st.adWaitMs / 1000).toFixed(1)}s`)
       if (st.adNoRefreshAt) parts.push('广告上报被接受但没换货(次数已扣)')
       refreshShopResult.value = parts.join('，')
@@ -3765,7 +3766,7 @@ async function onBackupFileChange(ev: Event) {
                   </div>
                 </div>
                 <div v-else>
-                  每周一 00:00 刷新，一周 = 首轮 + 看广告刷新 1 次。点「刷新状态」看最近一次查到的 4 格商品。
+                  每周一 00:00 刷新，一周 = 首轮 + 看广告刷新 1 次（+30 钻石刷新 1 次，默认不做）。点「刷新状态」看最近一次查到的 4 格商品。
                 </div>
               </template>
             </AutoTaskCard>

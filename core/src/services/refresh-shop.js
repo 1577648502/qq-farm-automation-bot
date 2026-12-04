@@ -148,6 +148,14 @@ function currentGold() {
     } catch { return 0; }
 }
 
+/** 钻石余额(面板用: 30 钻石刷新是广告之外唯一的"过刷新"办法) */
+function currentDiamond() {
+    try {
+        const { getUserState } = require('../utils/network');
+        return Math.max(0, toNum((getUserState() || {}).diamond));
+    } catch { return 0; }
+}
+
 function parseErrorCode(err) {
     const msg = String((err && err.message) || err || '');
     const m = msg.match(/code=(\d+)/);
@@ -607,6 +615,7 @@ function getRefreshShopStatus() {
         maxRounds: Number(cfg.maxRounds) || 2,
         accountId,
         gold: currentGold(),
+        diamond: currentDiamond(),
         state: {
             weekKey: state.weekKey,
             nextResetAt: state.nextResetAt,
