@@ -225,7 +225,8 @@ let activeRun = null;
  * @returns {Promise<object>} 汇总
  */
 function runGiftCodes(opts = {}) {
-    if (activeRun) return activeRun;
+    // 跟跑者拿到结果副本 + sharedRun 标记: 只共享结果, 不再重复打日志/发请求
+    if (activeRun) return activeRun.then((r) => ({ ...r, sharedRun: true }));
     activeRun = doRunGiftCodes(opts).finally(() => { activeRun = null; });
     return activeRun;
 }

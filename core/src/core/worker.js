@@ -376,7 +376,8 @@ async function runGiftCodes(reason = 'interval', opts = {}) {
     if (GIFT_CODE_BREAKER.isOpen()) return { skipped: true, reason: '熔断中' };
     try {
         const r = await giftCode.runGiftCodes({ force: !!opts.force, reason });
-        if (r.skipped) return r;
+        // 并发触发(每日例程 + 保存设置)只有发起者打日志, 跟跑者共享结果
+        if (r.skipped || r.sharedRun) return r;
         if (r.redeemed.length) {
             log('系统', `口令码: 兑换成功 ${r.redeemed.length} 个 (${r.redeemed.join(' / ')})，奖励已进游戏邮件`, {
                 module: 'system', event: '口令码', result: 'ok', trigger: reason,

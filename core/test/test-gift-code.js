@@ -212,7 +212,22 @@ const setCodes = (codes) => store.applyConfigSnapshot({ giftCodes: codes }, { ac
         store.applyConfigSnapshot({ giftCodeEnabled: true }, { accountId: ACC, persist: false });
     }
 
-    section('9. 状态接口: 每个码都有状态与来源');
+    section('9. 并发触发: 只发一轮请求, 跟跑者共享结果');
+    {
+        resetState();
+        setCodes([]);
+        let sent = 0;
+        nextResponder = () => { sent += 1; return { ok: true }; };
+        const [a, b] = await Promise.all([
+            gc.runGiftCodes({ reason: 'daily_routine' }),
+            gc.runGiftCodes({ reason: 'config_changed' }),
+        ]);
+        check('两路并发只发一轮请求', sent === gc.DEFAULT_GIFT_CODES.length, sent);
+        check('跟跑者带 sharedRun 标记', (a.sharedRun === true) !== (b.sharedRun === true), { a: a.sharedRun, b: b.sharedRun });
+        check('两路结果一致', (a.redeemed || []).length === (b.redeemed || []).length, [a.redeemed.length, b.redeemed.length]);
+    }
+
+    section('10. 状态接口: 每个码都有状态与来源');
     {
         const st = gc.getGiftCodeStatus();
         check('包含 5 个内置码', st.codes.filter(c => c.source === 'builtin').length === gc.DEFAULT_GIFT_CODES.length);
