@@ -26,6 +26,7 @@ const mapleMarket = require('../services/maple-market');
 const ranch = require('../services/ranch');
 const { startRanchCheckLoop, stopRanchCheckLoop } = ranch;
 const adGift = require('../services/ad-gift');
+const giftCode = require('../services/gift-code');
 const { getActivityOverview, drawLottery, drawActivity, claimBattlePassRewards, claimActivityTasks, claimDailySignin, exchangeShopGoods, performQingniangBrew, sellQingniangBrew, shareSellQingniangBrew, getStarActivityOverview, exchangeStarShopGoods, lightUpStarRegister, checkAndLightUpStar } = require('../services/activity');
 const activityWindow = require('../services/activity-window');
 const { performDailyMonthCardGift, getMonthCardDailyState } = require('../services/monthcard');
@@ -244,6 +245,8 @@ async function runDailyRoutines(force = false) {
         await runMilkTea('daily_routine');
         // 看广告礼包(跳过广告直接领)
         await runAdGift('daily_routine');
+        // 口令码(内置码 + 自加码, 每个码每账号只兑一次, 领过的落盘不再请求)
+        await runGiftCodes('daily_routine');
     } catch (e) {
         log('系统', `每日任务调度失败: ${e.message}`, { module: 'system', event: '每日任务', result: 'error' });
     }
@@ -261,6 +264,7 @@ const AUTUMN_WISH_BREAKER = createFailureBreaker();
 const FIREWORK_BREAKER = createFailureBreaker();
 const HAPPY_SHARE_BREAKER = createFailureBreaker();
 const AD_GIFT_BREAKER = createFailureBreaker();
+const GIFT_CODE_BREAKER = createFailureBreaker();
 const MILK_TEA_BREAKER = createFailureBreaker();
 const MAPLE_BREAKER = createFailureBreaker();
 
@@ -275,6 +279,7 @@ function stopDailyRoutineTimer() {
     workerScheduler.clear('autumn_wish_interval');
     workerScheduler.clear('happy_share_interval');
     workerScheduler.clear('ad_gift_interval');
+    workerScheduler.clear('gift_code_interval');
     workerScheduler.clear('milk_tea_interval');
     workerScheduler.clear('maple_interval');
     workerScheduler.clear('maple_share_interval');
@@ -358,6 +363,55 @@ async function runAdGift(reason = 'interval') {
         const st = AD_GIFT_BREAKER.failure();
         if (st === 'open') log('商城', `看广告礼包连续失败, 暂停30分钟后重试: ${e.message}`, { module: 'mall', event: '看广告礼包', result: 'error', trigger: reason });
         else if (!st) log('商城', `看广告礼包失败: ${e.message}`, { module: 'mall', event: '看广告礼包', result: 'error', trigger: reason });
+        return { ok: false, reason: e.message };
+    }
+}
+
+/**
+ * 口令码: 自动兑换内置码 + 用户自加码(每个码每账号只兑一次)
+ * 协议见 services/gift-code.js; 奖励走游戏邮件, 由 email 服务自动领取
+ */
+async function runGiftCodes(reason = 'interval', opts = {}) {
+    if (!canRunTasks()) return { skipped: true, reason: 'offline' };
+    if (GIFT_CODE_BREAKER.isOpen()) return { skipped: true, reason: '熔断中' };
+    try {
+        const r = await giftCode.runGiftCodes({ force: !!opts.force, reason });
+        if (r.skipped) return r;
+        if (r.redeemed.length) {
+            log('系统', `口令码: 兑换成功 ${r.redeemed.length} 个 (${r.redeemed.join(' / ')})，奖励已进游戏邮件`, {
+                module: 'system', event: '口令码', result: 'ok', trigger: reason,
+                redeemed: r.redeemed, already: r.already, invalid: r.invalid,
+            });
+        }
+        if (r.already.length) {
+            log('系统', `口令码: ${r.already.length} 个本账号已兑过，跳过 (${r.already.join(' / ')})`, {
+                module: 'system', event: '口令码', result: 'skip', trigger: reason,
+            });
+        }
+        if (r.invalid.length) {
+            log('系统', `口令码: ${r.invalid.length} 个无效或已过期 (${r.invalid.join(' / ')})`, {
+                module: 'system', event: '口令码', result: 'warn', trigger: reason,
+            });
+        }
+        if (r.failed.length) {
+            log('系统', `口令码: ${r.failed.length} 个兑换失败，稍后重试 (${r.failed.map(f => f.code).join(' / ')})`, {
+                module: 'system', event: '口令码', result: 'error', trigger: reason,
+                detail: r.failed.map(f => f.error).join(' | ').slice(0, 300),
+            });
+        }
+        if (r.stopped === 'queue_full') {
+            log('系统', '口令码: 请求队列已满，剩下的下一轮再兑', { module: 'system', event: '口令码', result: 'skip', trigger: reason });
+        }
+        if (r.stopped === 'account_limit_suspected') {
+            log('系统', '口令码: 连续多个码回「兑换次数已达上限」，可能撞到账号额度，本轮收手', { module: 'system', event: '口令码', result: 'warn', trigger: reason });
+        }
+        // 有网络类失败时让熔断器记一笔(连续 3 轮失败才暂停, 不影响"码无效"这种业务态)
+        if (r.failed.length) GIFT_CODE_BREAKER.failure();
+        return r;
+    } catch (e) {
+        const st = GIFT_CODE_BREAKER.failure();
+        if (st === 'open') log('系统', `口令码连续失败, 暂停30分钟后重试: ${e.message}`, { module: 'system', event: '口令码', result: 'error', trigger: reason });
+        else if (!st) log('系统', `口令码兑换失败: ${e.message}`, { module: 'system', event: '口令码', result: 'error', trigger: reason });
         return { ok: false, reason: e.message };
     }
 }
@@ -694,6 +748,11 @@ function startDailyRoutineTimer() {
     // 看广告礼包: 每 20 分钟自查一次(商城接口说已领就不再请求广告接口)
     workerScheduler.setIntervalTask('ad_gift_interval', 20 * 60 * 1000, () => {
         runAdGift('interval').catch(() => null);
+    }, { preventOverlap: true });
+    // 口令码: 每 30 分钟自查一次(领过的码全落盘, 都在 pending 之外 → 零请求直接返回;
+    // 有新码/新账号时才真正发请求, 所以频率不敏感)
+    workerScheduler.setIntervalTask('gift_code_interval', 30 * 60 * 1000, () => {
+        runGiftCodes('interval').catch(() => null);
     }, { preventOverlap: true });
     // 牧歌初启(11-17 新活动): 每 20 分钟自查一次(档位/任务是进度驱动, 中途达标要及时领)
     // 活动时间窗外 runMuge 直接跳过, 不发请求。
@@ -1157,6 +1216,14 @@ function applyRuntimeConfig(snapshot, syncNow = false) {
                 });
             }
         }
+    }
+
+    // 口令码: 保存设置里带了码列表就立即兑一次(只兑没领过的, 已落盘的码零请求)
+    // 注意放在 automation 分支之外: /api/settings/save 的 config_sync 不一定带 automation
+    if (snapshot && Object.prototype.hasOwnProperty.call(snapshot, 'giftCodes')) {
+        workerScheduler.setTimeoutTask('gift_code_immediate', 1200, () => {
+            if (canRunTasks()) runGiftCodes('config_changed').catch(() => null);
+        });
     }
 
     if (syncNow) syncStatus();
@@ -1934,6 +2001,12 @@ async function handleApiCall(msg) {
                 break;
             case 'claimAdGift':
                 result = await adGift.claimDailyAdGift(!!(args[0] && args[0].force));
+                break;
+            case 'getGiftCodeStatus':
+                result = giftCode.getGiftCodeStatus();
+                break;
+            case 'redeemGiftCodes':
+                result = await runGiftCodes('manual', { force: true });
                 break;
             case 'getMilkTeaStatus': {
                 // 页面顶部要展示: 店铺/等级/累计营业额/待领取收益/奶茶券余额

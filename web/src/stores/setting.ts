@@ -118,6 +118,8 @@ export interface SettingsState {
   milkTeaInteractType: number
   sellGoldenFruit: boolean
   adGiftEnabled: boolean
+  giftCodeEnabled: boolean
+  giftCodes: string[]
   mapleEnabled: boolean
   mapleSell: boolean
   mapleSellMinTier: number
@@ -190,6 +192,8 @@ function createDefaultSettings(): SettingsState {
     milkTeaInteractType: 2,
     sellGoldenFruit: false,
     adGiftEnabled: true,
+    giftCodeEnabled: true,
+    giftCodes: [],
     mapleEnabled: true,
     mapleSell: true,
     mapleSellMinTier: 3,
@@ -370,6 +374,8 @@ export const useSettingStore = defineStore('setting', () => {
       settings.value.milkTeaInteractType = Number(d.milkTeaInteractType) || 2
       settings.value.sellGoldenFruit = d.sellGoldenFruit ?? false
       settings.value.adGiftEnabled = d.adGiftEnabled ?? true
+      settings.value.giftCodeEnabled = d.giftCodeEnabled ?? true
+      settings.value.giftCodes = Array.isArray(d.giftCodes) ? d.giftCodes : []
       settings.value.mapleEnabled = d.mapleEnabled ?? true
       settings.value.mapleSell = d.mapleSell ?? true
       settings.value.mapleSellMinTier = Number(d.mapleSellMinTier) || 3 // 缺省=只卖超高价
@@ -465,6 +471,9 @@ export const useSettingStore = defineStore('setting', () => {
         milkTeaInteractType: newSettings.milkTeaInteractType,
         sellGoldenFruit: newSettings.sellGoldenFruit,
         adGiftEnabled: newSettings.adGiftEnabled,
+        // 口令码(2026-12-04) —— 漏发就保存不了(与 maple* 同坑)
+        giftCodeEnabled: newSettings.giftCodeEnabled,
+        giftCodes: newSettings.giftCodes || [],
         // 以薯换福 —— 漏发就不会保存(与牧场幼崽策略同坑)
         mapleEnabled: newSettings.mapleEnabled,
         mapleSell: newSettings.mapleSell,

@@ -1193,6 +1193,9 @@ const localAutomationSettings = ref({
   milkTeaInteractType: 2,
   sellGoldenFruit: false,
   adGiftEnabled: true,
+  // 口令码(2026-12-04)
+  giftCodeEnabled: true,
+  giftCodes: [] as string[],
   // 以薯换福
   mapleEnabled: true,
   mapleSell: true,
@@ -1560,6 +1563,8 @@ function syncLocalAutomationSettings(submitted?: any) {
     localAutomationSettings.value.milkTeaInteractType = settings.value.milkTeaInteractType ?? 2
     localAutomationSettings.value.sellGoldenFruit = settings.value.sellGoldenFruit ?? false
     localAutomationSettings.value.adGiftEnabled = settings.value.adGiftEnabled ?? true
+    localAutomationSettings.value.giftCodeEnabled = (settings.value as any).giftCodeEnabled ?? true
+    localAutomationSettings.value.giftCodes = Array.isArray((settings.value as any).giftCodes) ? (settings.value as any).giftCodes : []
     localAutomationSettings.value.mapleEnabled = settings.value.mapleEnabled ?? true
     localAutomationSettings.value.mapleSell = settings.value.mapleSell ?? true
     localAutomationSettings.value.mapleSellMinTier = Number(settings.value.mapleSellMinTier) || 3
@@ -1687,6 +1692,78 @@ async function adGiftAction() {
   finally {
     adGiftBusy.value = false
   }
+}
+
+/** 口令码(2026-12-04): 一行一个码; 已领过的码落盘在服务端, 不会再发请求 */
+const giftCodeBusy = ref(false)
+const giftCodeResult = ref('')
+const giftCodeStatus = ref<any>(null)
+const giftCodesText = computed({
+  get: () => (localAutomationSettings.value.giftCodes || []).join('\n'),
+  set: (v: string) => {
+    localAutomationSettings.value.giftCodes = String(v || '')
+      .split(/\r?\n/)
+      .map(x => x.trim())
+      .filter(Boolean)
+      .slice(0, 50)
+  },
+})
+
+async function giftCodeStatusAction(silent = false) {
+  const accountId = String(currentAccountId.value || '')
+  if (!accountId) {
+    if (!silent) showAlert('请先选择账号', 'danger')
+    return
+  }
+  try {
+    const res = await api.get('/api/gift-code/status', { headers: { 'x-account-id': accountId } })
+    const d = res.data?.data || null
+    giftCodeStatus.value = d
+    if (!silent && d) {
+      const c = d.counts || {}
+      giftCodeResult.value = `成功 ${c.ok || 0} / 已兑过 ${c.already || 0} / 无效 ${c.invalid || 0} / 待兑 ${c.pending || 0}`
+    }
+  }
+  catch (e: any) {
+    if (!silent) giftCodeResult.value = e?.response?.data?.error || e?.message || '读取失败(账号未运行?)'
+  }
+}
+
+async function giftCodeAction() {
+  const accountId = String(currentAccountId.value || '')
+  if (!accountId) {
+    showAlert('请先选择账号', 'danger')
+    return
+  }
+  giftCodeBusy.value = true
+  giftCodeResult.value = ''
+  try {
+    const res = await api.post('/api/gift-code/redeem', {}, { headers: { 'x-account-id': accountId }, timeout: 90000 })
+    const d = res.data?.data || {}
+    if (apiError(res, res.data?.data)) {
+      giftCodeResult.value = apiError(res, res.data?.data) || '失败'
+      return
+    }
+    const parts = []
+    if (d.redeemed?.length) parts.push(`兑成功 ${d.redeemed.length} 个`)
+    if (d.already?.length) parts.push(`已兑过 ${d.already.length} 个`)
+    if (d.invalid?.length) parts.push(`无效 ${d.invalid.length} 个`)
+    if (d.failed?.length) parts.push(`失败 ${d.failed.length} 个`)
+    if (d.stopped === 'queue_full') parts.push('请求队列满, 剩下的稍后再兑')
+    giftCodeResult.value = parts.length ? parts.join('，') : (d.skipped === 'all_done' ? '全部领过了' : '没有待兑的码')
+    await giftCodeStatusAction(true)
+  }
+  catch (e: any) {
+    giftCodeResult.value = e?.response?.data?.error || e?.message || '请求失败(账号未运行?)'
+  }
+  finally {
+    giftCodeBusy.value = false
+  }
+}
+
+function giftCodeStatusLabel(c: any) {
+  const map: Record<string, string> = { ok: '已兑', already: '已兑过', invalid: '无效', error: '失败', pending: '待兑' }
+  return map[c?.status] || String(c?.status || '')
 }
 
 /** 快乐不独享: 立即跑一次(领快乐值 + 领档位) */
@@ -3495,6 +3572,54 @@ async function onBackupFileChange(ev: Event) {
                 次数以商城接口为准，领过就不再请求。<template v-if="isQQAccount">
                   ⚠ 当前是 QQ 端 —— QQ 小程序没有广告能力，本功能会自动跳过。
                 </template>
+              </template>
+            </AutoTaskCard>
+
+            <!-- 口令码(2026-12-04 抓包 giftcode.GiftCodeService.RedeemGiftCode) -->
+            <AutoTaskCard
+              title="口令码（每个码只兑一次）"
+              desc="内置当前活动口令码 + 你自己加的码。兑成功/已兑过/无效的码都会落盘，之后不再发请求；奖励进游戏邮件，由邮件自动领取。"
+            >
+              <template #switch>
+                <BaseSwitch v-model="localAutomationSettings.giftCodeEnabled" label="启用" />
+              </template>
+              <div>
+                <div class="mb-1 text-xs text-gray-500 dark:text-gray-400">
+                  自己加的口令码（一行一个，最多 50 个；改完记得点页面下方「保存设置」）
+                </div>
+                <textarea
+                  v-model="giftCodesText"
+                  rows="3"
+                  spellcheck="false"
+                  placeholder="一行一个口令码"
+                  class="w-full border border-gray-300 rounded bg-white px-2 py-1.5 text-xs font-mono dark:border-gray-600 dark:bg-gray-800"
+                />
+              </div>
+              <template #actions>
+                <BaseButton variant="secondary" size="sm" :loading="giftCodeBusy" @click="giftCodeAction">
+                  {{ giftCodeBusy ? '兑换中…' : '立即兑换一次' }}
+                </BaseButton>
+                <BaseButton variant="ghost" size="sm" @click="giftCodeStatusAction()">
+                  刷新状态
+                </BaseButton>
+                <span v-if="giftCodeResult" class="text-xs text-gray-600 dark:text-gray-300">{{ giftCodeResult }}</span>
+              </template>
+              <template #note>
+                <div v-if="giftCodeStatus?.codes?.length" class="space-y-0.5">
+                  <div v-for="c in giftCodeStatus.codes" :key="c.code" class="flex items-center gap-2">
+                    <span
+                      class="inline-block px-1 rounded text-[10px]"
+                      :class="c.status === 'ok' ? 'bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300'
+                        : c.status === 'pending' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
+                          : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'"
+                    >{{ giftCodeStatusLabel(c) }}</span>
+                    <span class="font-mono">{{ c.code }}</span>
+                    <span v-if="c.source === 'custom'" class="text-gray-400">(自加)</span>
+                  </div>
+                </div>
+                <div v-else>
+                  点「刷新状态」查看每个码的结果（需账号在线）。每个码每个账号只能兑一次，重复兑服务端会回「该账号兑换次数已达上限」。
+                </div>
               </template>
             </AutoTaskCard>
           </div>

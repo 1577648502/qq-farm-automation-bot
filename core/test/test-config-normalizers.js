@@ -75,6 +75,14 @@ section('4. 布尔/数组/文本字段');
         apply({ milkTeaStoreName: 'x'.repeat(50) }).milkTeaStoreName.length === 20);
     check('雇主 GID 去空格',
         apply({ milkTeaEmployerGid: '  abc  ' }).milkTeaEmployerGid === 'abc');
+    // 口令码: 去空白/去重/限 50 个; 开关是布尔
+    check('口令码列表去空白去重',
+        JSON.stringify(apply({ giftCodes: [' a ', 'a', '', 'b'] }).giftCodes) === '["a","b"]',
+        apply({ giftCodes: [' a ', 'a', '', 'b'] }).giftCodes);
+    check('口令码最多 50 个',
+        apply({ giftCodes: Array.from({ length: 80 }, (_, i) => `code${i}`) }).giftCodes.length === 50);
+    check('口令码开关布尔化', apply({ giftCodeEnabled: 0 }).giftCodeEnabled === false);
+    check('非数组口令码不炸', JSON.stringify(apply({ giftCodes: 'oops' }).giftCodes) === '[]');
 }
 
 section('5. null / undefined 不会被写入');
@@ -106,6 +114,8 @@ section('7. 规格表覆盖了所有已知的可保存字段');
         'robTreasureIntervalMinutes', 'robMaxPerRun', 'robDailyLimit', 'buyBookEnabled', 'buyBookCount',
         'fireworkMode', 'fireworkCount', 'milkTeaHireDuration', 'milkTeaSeedBuyCount',
         'fertilizerBuyOrganicCount', 'fertilizerBuyCheckIntervalMinutes',
+        // 口令码(2026-12-04)
+        'giftCodeEnabled', 'giftCodes',
     ];
     const snap = apply({});
     const missing = EXPECTED.filter(k => snap[k] === undefined);

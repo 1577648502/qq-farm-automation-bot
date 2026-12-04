@@ -2395,6 +2395,10 @@ app.use('/api', (req, res, next) => {
             const adGiftEnabled = (id && typeof store.getAdGiftEnabled === 'function')
                 ? store.getAdGiftEnabled(id)
                 : true;
+            // 口令码(2026-12-04): 开关 + 用户自加码(内置码在前端由 gift-code 服务汇总)
+            const giftCodeCfg = (id && typeof store.getGiftCodeConfig === 'function')
+                ? store.getGiftCodeConfig(id)
+                : { enabled: true, codes: [] };
             const milkTeaCfg = (id && typeof store.getMilkTeaConfig === 'function')
                 ? store.getMilkTeaConfig(id)
                 : { enabled: true, cashier: true, craft: true, speaker: false, storeName: '奶茶小铺', hireGids: [], autoHire: false, autoTask: false, autoInteract: false, autoWage: true, autoBuySeed: false, autoUpgrade: true, seedBuyCount: 1, interactType: 2 };
@@ -2498,6 +2502,9 @@ app.use('/api', (req, res, next) => {
                     milkTeaInteractType: milkTeaCfg.interactType || 2,
                     // 看广告礼包(跳过广告直接领)
                     adGiftEnabled,
+                    // 口令码(内置码 + 自加码, 每个码每账号只兑一次)
+                    giftCodeEnabled: giftCodeCfg.enabled,
+                    giftCodes: giftCodeCfg.codes,
                     // 自动卖果实时是否连黄金果实一起卖
                     sellGoldenFruit: (id && typeof store.getSellGoldenFruit === 'function') ? store.getSellGoldenFruit(id) : false,
                     // 以薯换福
@@ -3510,6 +3517,23 @@ app.use('/api', (req, res, next) => {
         if (!id) return res.status(400).json({ ok: false, error: '缺少账号 ID' });
         if (!checkAccountAccess(req, id)) return res.status(403).json({ ok: false, error: '无权访问此账号' });
         try { res.json({ ok: true, data: await provider.claimAdGift(id, { force: true }) }); }
+        catch (e) { res.json({ ok: false, error: e.message }); }
+    });
+
+    // ===== 口令码(2026-12-04): 状态 / 手动兑换一次 =====
+    app.get('/api/gift-code/status', async (req, res) => {
+        const id = getAccId(req);
+        if (!id) return res.status(400).json({ ok: false, error: '缺少账号 ID' });
+        if (!checkAccountAccess(req, id)) return res.status(403).json({ ok: false, error: '无权访问此账号' });
+        try { res.json({ ok: true, data: await provider.getGiftCodeStatus(id) }); }
+        catch (e) { res.json({ ok: false, error: e.message }); }
+    });
+
+    app.post('/api/gift-code/redeem', async (req, res) => {
+        const id = getAccId(req);
+        if (!id) return res.status(400).json({ ok: false, error: '缺少账号 ID' });
+        if (!checkAccountAccess(req, id)) return res.status(403).json({ ok: false, error: '无权访问此账号' });
+        try { res.json({ ok: true, data: await provider.redeemGiftCodes(id) }); }
         catch (e) { res.json({ ok: false, error: e.message }); }
     });
 

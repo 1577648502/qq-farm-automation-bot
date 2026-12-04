@@ -62,6 +62,13 @@ function createRuntimeState(options) {
             ranchCubPriority: store.getRanchCubPriority(accountId),
             ranchCubExclude: store.getRanchCubExclude(accountId),
             ranchCubFallbackStrategy: store.getRanchCubFallbackStrategy(accountId),
+            // 口令码(2026-12-04): worker 靠 config_sync 拿配置 —— 不下发就"保存了不生效"
+            giftCodeEnabled: (typeof store.getGiftCodeConfig === 'function'
+                ? store.getGiftCodeConfig(accountId).enabled
+                : true),
+            giftCodes: (typeof store.getGiftCodeConfig === 'function'
+                ? store.getGiftCodeConfig(accountId).codes
+                : []),
             __revision: configRevision,
         };
     }

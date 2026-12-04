@@ -271,6 +271,9 @@ function createDataProvider(options) {
                 milkTeaEmployerGid: body.milkTeaEmployerGid, // 仅兼容旧版前端配置
                 adGiftEnabled: body.adGiftEnabled,
                 sellGoldenFruit: body.sellGoldenFruit,
+                // 口令码(2026-12-04): 开关 + 用户自加码
+                giftCodeEnabled: body.giftCodeEnabled,
+                giftCodes: body.giftCodes,
                 // 以薯换福
                 mapleEnabled: body.mapleEnabled,
                 mapleSell: body.mapleSell,
@@ -548,6 +551,9 @@ function createDataProvider(options) {
         robTreasure: (accountRef, options) => callWorkerApi(resolveAccountRefId(accountRef), 'robTreasure', options || {}),
         getAdGiftQuota: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getAdGiftQuota'),
         claimAdGift: (accountRef, opts) => callWorkerApi(resolveAccountRefId(accountRef), 'claimAdGift', opts || {}),
+        // 口令码(2026-12-04): 查状态(含内置码) / 手动触发一次(只兑没领过的)
+        getGiftCodeStatus: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getGiftCodeStatus'),
+        redeemGiftCodes: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'redeemGiftCodes'),
         // 奶茶热销中
         getMilkTeaStatus: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getMilkTeaStatus'),
         // 以薯换福

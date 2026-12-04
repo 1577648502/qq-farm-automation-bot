@@ -118,6 +118,24 @@ function normalizeBagSeedPriority(input) {
     return normalized;
 }
 
+/**
+ * 口令码列表(用户自己加的码, 与内置码在 gift-code.js 里取并集)
+ * 只做去空白/去重/限长, 不改内容 —— 口令码是中文串, 大小写和空格都可能是码的一部分。
+ */
+function normalizeGiftCodes(input) {
+    if (!Array.isArray(input)) return [];
+    const list = [];
+    for (const raw of input) {
+        const code = String(raw == null ? '' : raw)
+            .replace(/^[\s　]+|[\s　]+$/g, '')
+            .slice(0, 64);
+        if (!code || list.includes(code)) continue;
+        list.push(code);
+        if (list.length >= 50) break;
+    }
+    return list;
+}
+
 function normalizeBagSeedFallbackStrategy(input, fallback = 'level') {
     const strategy = String(input || '').trim();
     if (ALLOWED_BAG_SEED_FALLBACK_STRATEGIES.includes(strategy)) return strategy;
@@ -330,6 +348,9 @@ const DEFAULT_ACCOUNT_CONFIG = {
     milkTeaEmployerGid: '',           // 旧版配置兼容字段；互动目标只认刷新 #168.#1
     sellGoldenFruit: false,           // 自动卖果实时是否连黄金果实一起卖(默认保留)
     adGiftEnabled: true,              // 每日自动领「看广告礼包」(跳过广告直接领, 化肥×5)
+    // ===== 口令码(2026-12-04): 内置码 + 用户自加码, 每个码每账号只兑一次 =====
+    giftCodeEnabled: true,            // 自动兑换口令码(领过的落盘, 永不重发)
+    giftCodes: [],                    // 用户自己加的口令码(内置码在 services/gift-code.js)
     // ===== 以薯换福(2026-11-25 新活动) =====
     mapleEnabled: true,               // 自动流程总开关(领种子 + 卖蜜薯)
     mapleSell: true,                  // 自动卖蜜薯到自己摊位(服务端算价, 24:00 清仓价 80金 不划算 → 应天卖光)
@@ -501,6 +522,9 @@ function cloneAccountConfig(base = DEFAULT_ACCOUNT_CONFIG) {
         fertilizerBuyCheckIntervalMinutes: Math.max(1, Math.min(1440, Number(base.fertilizerBuyCheckIntervalMinutes) || 30)),
         bagSeedPriority: normalizeBagSeedPriority(base.bagSeedPriority),
         bagSeedFallbackStrategy: normalizeBagSeedFallbackStrategy(base.bagSeedFallbackStrategy),
+        // 口令码
+        giftCodeEnabled: base.giftCodeEnabled === undefined ? true : !!base.giftCodeEnabled,
+        giftCodes: normalizeGiftCodes(base.giftCodes),
     };
 }
 
@@ -577,6 +601,14 @@ function normalizeAccountConfig(input, fallback = accountFallbackConfig) {
         cfg.intervals = normalizeIntervals(cfg.intervals);
     } else {
         cfg.intervals = normalizeIntervals(cfg.intervals);
+    }
+
+    // 口令码(内置码在 services/gift-code.js, 这里只存用户自己加的)
+    if (src.giftCodeEnabled !== undefined && src.giftCodeEnabled !== null) {
+        cfg.giftCodeEnabled = !!src.giftCodeEnabled;
+    }
+    if (src.giftCodes !== undefined && src.giftCodes !== null) {
+        cfg.giftCodes = normalizeGiftCodes(src.giftCodes);
     }
 
     if (src.friendQuietHours && typeof src.friendQuietHours === 'object') {
@@ -1026,6 +1058,8 @@ function getConfigSnapshot(accountId) {
         milkTeaEmployerGid: cfg.milkTeaEmployerGid || '',
         sellGoldenFruit: !!cfg.sellGoldenFruit,
         adGiftEnabled: cfg.adGiftEnabled === undefined ? true : !!cfg.adGiftEnabled,
+        giftCodeEnabled: cfg.giftCodeEnabled === undefined ? true : !!cfg.giftCodeEnabled,
+        giftCodes: [...(cfg.giftCodes || [])],
         mapleEnabled: cfg.mapleEnabled === undefined ? true : !!cfg.mapleEnabled,
         mapleSell: cfg.mapleSell === undefined ? true : !!cfg.mapleSell,
         mapleSellMinTier: Number(cfg.mapleSellMinTier) || 0,
@@ -1119,6 +1153,9 @@ const ACCOUNT_CONFIG_NORMALIZERS = {
     mugeEnabled: asBool,
     adGiftEnabled: asBool,
     sellGoldenFruit: asBool,
+    // 口令码(用户自加列表; 内置码不落配置)
+    giftCodeEnabled: asBool,
+    giftCodes: (input) => normalizeGiftCodes(input),
 
     // 奶茶热销中
     milkTeaEnabled: asBool,
@@ -1817,6 +1854,15 @@ function getAdGiftEnabled(accountId) {
     return cfg.adGiftEnabled === undefined ? true : !!cfg.adGiftEnabled;
 }
 
+/** 口令码: 开关 + 用户自加的码列表(内置码在 services/gift-code.js 里取并集) */
+function getGiftCodeConfig(accountId) {
+    const cfg = (typeof getConfigSnapshot === 'function' ? getConfigSnapshot(accountId) : (globalConfig.accountConfig || {})) || {};
+    return {
+        enabled: cfg.giftCodeEnabled === undefined ? true : !!cfg.giftCodeEnabled,
+        codes: [...(cfg.giftCodes || [])],
+    };
+}
+
 function getMapleConfig(accountId) {
     const cfg = (typeof getConfigSnapshot === 'function' ? getConfigSnapshot(accountId) : (globalConfig.accountConfig || {})) || {};
     return {
@@ -1893,6 +1939,7 @@ module.exports = {
     normalizeMilkTeaHireDuration,
     getSellGoldenFruit,
     getAdGiftEnabled,
+    getGiftCodeConfig,
     getMapleConfig,
     getBagSeedPriority,
     getBagSeedFallbackStrategy,

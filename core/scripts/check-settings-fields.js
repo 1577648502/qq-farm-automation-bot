@@ -67,10 +67,12 @@ const syncKeys = extractKeys(path.join(ROOT, 'src/runtime/runtime-state.js'), 'r
 // 这里只检查"牧场幼崽策略"这一类必须随 config_sync 走的字段, 全部逐条明确。
 const WORKER_SYNC_REQUIRED = [
     'ranchCubStrategy', 'ranchCubPriority', 'ranchCubExclude', 'ranchCubFallbackStrategy',
+    // 口令码列表(2026-12-04): 不外下发 worker 就永远只兑内置码, 用户加的码"保存了兑不了"
+    'giftCodes', 'giftCodeEnabled',
 ];
 
 // 只关心这些前缀(避免把 intervals/ui 等历史噪音算进来)
-const WATCH = /^(?:rob|buyBook|stealth|fertilizer|plant|bagSeed|steal)/;
+const WATCH = /^(?:rob|buyBook|stealth|fertilizer|plant|bagSeed|steal|giftCode)/;
 
 // 前端有意做的字段别名(读取侧用短名, 前端再映射成长名)
 const ALIASES = {
