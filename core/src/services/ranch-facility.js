@@ -500,6 +500,35 @@ async function autoUpgradeBuildings(opts = {}) {
             });
             await sleep(500);
         } catch (e) {
+            // 2026-12-06 账号6 实测: 棚在 AllCells.buildings 里(inst=10003 / buildingId=6002001)
+            //   但服务端回 1045110「该建筑还未解锁」→ "已放置=已解锁"的旧判据在个别号上不成立
+            //   (它照样有 3 个栏位/3 只动物, 只是建筑没激活)。
+            //   → 先补一次 ActivateFacility 再重试升级: 自愈, 不额外加轮询。
+            if (parseHomeErrorCode(e) === HOME_ERR.NOT_UNLOCKED && isShedBuildingId(it.buildingId)) {
+                try {
+                    const ar = await activateFacility(it.instId);
+                    _shedActivated.add(String(it.instId));
+                    _shedGroupCheck = { at: Date.now(), unlocked: true };
+                    log('牧场', `${buildingInstName(it.instId)}(inst=${it.instId}) 服务端说未解锁 → 已补激活(slot=${ar.slot}, gid=${ar.gid})`, {
+                        module: 'ranch', event: '棚解锁', result: 'ok', instId: it.instId,
+                    });
+                    const r = await upgradeBuilding(it.instId);
+                    result.upgraded += 1;
+                    pendingUpgrades.add(it.instId);
+                    result.details.push(`${buildingInstName(it.instId)}开始升级→Lv${r.level}`);
+                    log('牧场', `${buildingInstName(it.instId)}(inst=${it.instId}) 开始升级 → Lv${r.level}`, {
+                        module: 'ranch', event: '建筑升级', result: 'ok', instId: it.instId, level: r.level,
+                    });
+                    await sleep(500);
+                } catch (e2) {
+                    if (!isExpectedHomeError(e2)) {
+                        logWarn('牧场', `${buildingInstName(it.instId)}(inst=${it.instId}) 补激活后仍升级失败: ${e2.message}`, {
+                            module: 'ranch', event: '建筑升级', result: 'error',
+                        });
+                    }
+                }
+                continue;
+            }
             // 满级(10441117)/升级中(10441121)/材料不足 都属正常
             if (!isExpectedHomeError(e)) {
                 logWarn('牧场', `${buildingInstName(it.instId)}升级失败(inst=${it.instId}): ${e.message}`, { module: 'ranch', event: '建筑升级', result: 'error' });
