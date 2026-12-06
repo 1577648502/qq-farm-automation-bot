@@ -1817,7 +1817,6 @@ async function refreshShopStatusAction(silent = false) {
       if (st.weekKey) parts.push(`本周 ${st.weekKey}`)
       if (st.nextResetAt) parts.push(`下次重置 ${formatResetTime(st.nextResetAt)}`)
       parts.push(st.weekDone ? '本周已买完' : '本周还没买完')
-      if (Number(d.diamond) >= 0 && d.diamond !== undefined) parts.push(`钻石 ${d.diamond}（30 钻可再刷一次，默认不刷）`)
       if (st.adWaitMs) parts.push(`广告刷新实测等待 ${(st.adWaitMs / 1000).toFixed(1)}s`)
       if (st.adNoRefreshAt) parts.push('广告上报被接受但没换货(次数已扣)')
       refreshShopResult.value = parts.join('，')
@@ -3728,14 +3727,13 @@ async function onBackupFileChange(ev: Event) {
             <!-- 稀有商店(2026-12-04 抓包 shoppb.ShopService.RefreshShopInfo / RefreshShopBuy, shop_type=8) -->
             <AutoTaskCard
               title="稀有商店（每周一 00:00 刷新）"
-              desc="自动买稀有种子，默认只买金币位（钻石位不买）。买完用「看广告」刷新一次再买一轮。12-04 实测：服务端认的是「真看完广告」——提前上报虽然会回成功，但商店不换货、次数还照扣，所以现在等满 34 秒再报，只有轮次真的变了才记下这个时长复用。"
+              desc="自动买稀有种子，只买金币位（钻石商品、钻石刷新一律不碰）。买完用「看广告」刷新一次再买一轮。12-04 实测：服务端认的是「真看完广告」——提前上报虽然会回成功，但商店不换货、次数还照扣，所以现在等满 34 秒再报，只有轮次真的变了才记下这个时长复用。"
             >
               <template #switch>
                 <BaseSwitch v-model="localAutomationSettings.refreshShopEnabled" label="启用" />
               </template>
               <div class="flex flex-wrap items-center gap-3">
                 <BaseSwitch v-model="localAutomationSettings.refreshShopAdRefresh" label="看广告刷新（每周 1 次）" />
-                <BaseSwitch v-model="localAutomationSettings.refreshShopBuyWithDiamond" label="钻石位也买" />
                 <BaseInput
                   v-model.number="localAutomationSettings.refreshShopMaxGoldPerSlot"
                   label="单格总价上限（金币，0=不限）"
@@ -3766,7 +3764,7 @@ async function onBackupFileChange(ev: Event) {
                   </div>
                 </div>
                 <div v-else>
-                  每周一 00:00 刷新，一周 = 首轮 + 看广告刷新 1 次（+30 钻石刷新 1 次，默认不做）。点「刷新状态」看最近一次查到的 4 格商品。
+                  每周一 00:00 刷新，一周 = 首轮 + 看广告刷新 1 次。钻石商品和 30 钻刷新都不碰。点「刷新状态」看最近一次查到的 4 格商品。
                 </div>
               </template>
             </AutoTaskCard>
