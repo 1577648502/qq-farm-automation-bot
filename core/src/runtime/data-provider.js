@@ -585,6 +585,9 @@ function createDataProvider(options) {
             const accountId = resolveAccountRefId(accountRef);
             const gid = Math.max(0, Number((opts || {}).gid || (opts || {}).targetGid) || 0);
             store.applyConfigSnapshot({ mapleSellTargetGid: gid }, { accountId });
+            // ⚠ 2026-12-08 线上: 只 applyConfigSnapshot 不广播 → worker 内存里还是旧 cfg,
+            //   下一轮 interval 仍走比价/门槛, 表现为"设了目标没生效"。与 /api/settings/save 同一条链路。
+            broadcastConfigToWorkers(accountId);
             return { ok: true, accountId, sellTargetGid: gid };
         },
         probeMapleStalls: (accountRef, opts) => callWorkerApi(resolveAccountRefId(accountRef), 'probeMapleStalls', opts || {}),
