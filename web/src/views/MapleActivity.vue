@@ -658,7 +658,10 @@ watch(currentAccountId, () => refresh())
               <span class="font-medium">×{{ r.soldCount }}</span>
               <span class="text-gray-400">@</span>
               <span class="font-medium">{{ r.unitPrice }}</span>
-              <span v-if="r.stallBasePrice != null" class="text-[11px] text-gray-400">
+              <span v-if="r.sellerBasePrice != null" class="text-[11px] text-gray-400">
+                (自己摊 {{ r.sellerBasePrice }}基础 + {{ r.sellerStallHolding ?? 0 }}存量)
+              </span>
+              <span v-else-if="r.stallBasePrice != null" class="text-[11px] text-gray-400">
                 ({{ r.stallBasePrice }}基础 + {{ r.stallHolding ?? 0 }}存量)
               </span>
             </div>
@@ -675,7 +678,7 @@ watch(currentAccountId, () => refresh())
       </section>
 
       <div class="text-xs text-gray-400">
-        说明: 卖出价由服务端结算（今日基础价 + 摊上存量）。每日 24:00 系统按 80 金收购剩余蜜薯并清仓，远低于摊位价 — 建议每天卖光。分享收购价已接入自动流程（游戏文案写「每日首次可暴击」，实测分享前后基础价不变，效果待观察）。
+        说明: 结算单价 = **自己摊**的（今日基础价 + 自己摊上存量），跟卖给谁无关（2026-12-08 五个号实测对账）。每日 24:00 系统按 80 金收购剩余蜜薯并清仓，远低于摊位价 — 建议每天卖光。分享收购价已接入自动流程（游戏文案写「每日首次可暴击」，实测分享前后基础价不变，效果待观察）。
       </div>
     </div>
   </div>

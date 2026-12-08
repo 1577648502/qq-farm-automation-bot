@@ -740,8 +740,12 @@ function addSellRecord(entry = {}) {
         targetGid: toNum(entry.targetGid) || 0,
         targetName: '',
         selfStall: false,
+        // 目标摊当时的价(仅参考: 实测**不影响**结算单价)
         stallBasePrice: entry.stallBasePrice == null ? null : toInt(entry.stallBasePrice),
         stallHolding: entry.stallHolding == null ? null : toInt(entry.stallHolding),
+        // 结算单价的真实构成 —— 卖家自己摊的 基础价 + 摊上存量(2026-12-08 实测 5 个号全对得上)
+        sellerBasePrice: entry.sellerBasePrice == null ? null : toInt(entry.sellerBasePrice),
+        sellerStallHolding: entry.sellerStallHolding == null ? null : toInt(entry.sellerStallHolding),
         quotaLeft: toInt(entry.quotaLeft) || 0,
         coinAfter: toInt(entry.coin) || 0,
         source: entry.source === 'auto' ? 'auto' : 'manual',
@@ -934,6 +938,9 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
             income,
             targetGid: gid,
             targetName,
+            // 卖家自己摊的构成: 单价的真实来源
+            sellerBasePrice: toInt(cur.state.basePrice) || 0,
+            sellerStallHolding: Math.max(0, unitPrice - (toInt(cur.state.basePrice) || 0)),
             stallBasePrice: ctx.stallBasePrice != null ? ctx.stallBasePrice : (selfStall ? cur.state.basePrice : null),
             stallHolding: ctx.stallHolding != null ? ctx.stallHolding : (selfStall ? cur.state.holding : null),
             quotaLeft,
