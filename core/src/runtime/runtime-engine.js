@@ -190,6 +190,22 @@ function createRuntimeEngine(options = {}) {
     }
   }
 
+  // 系统配置(serverUrl / clientVersion / platform / os)下发给 worker:
+  // ⚠ 2026-12-08: worker 是独立进程, 只靠 fork 时的 env + 自己的 CONFIG 默认值,
+  //   面板改 clientVersion 只改了主进程 → worker 一直用 1.17.0.4_20261117 登录,
+  //   于是"版本跟进"警告永远刷、点了更新也不消。
+  function broadcastSystemConfigToWorkers() {
+    const cfg = (typeof store.getSystemConfig === 'function' ? store.getSystemConfig() : null) || {}
+    for (const [, worker] of Object.entries(workers)) {
+      try {
+        worker.process.send({ type: 'system_config_sync', config: cfg })
+      }
+      catch {
+        // worker 已退出, 忽略
+      }
+    }
+  }
+
   function startAllAccounts() {
     const accounts = (store.getAccounts().accounts || [])
     if (accounts.length > 0) {
@@ -293,6 +309,7 @@ function createRuntimeEngine(options = {}) {
     startAllAccounts,
     stopAllAccounts,
     broadcastConfigToWorkers,
+    broadcastSystemConfigToWorkers,
     startWorker,
     stopWorker,
     restartWorker,

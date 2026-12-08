@@ -2655,6 +2655,7 @@ app.use('/api', (req, res, next) => {
                 clientVersion: suggestion.suggested,
             });
             updateRuntimeConfig(saved);
+            if (provider && typeof provider.syncSystemConfigToWorkers === 'function') provider.syncSystemConfigToWorkers();
             res.json({
                 ok: true,
                 data: {
@@ -2677,6 +2678,8 @@ app.use('/api', (req, res, next) => {
             const newConfig = { serverUrl, clientVersion, platform, os, activityHeFeng, activityQingNiang, activityQianXing, activityYuLuoChengShi, activityGongYiXiaoHongHua, activityMengChong, activityMilkTea, activityMaple, activityMuge };
             const saved = store.setSystemConfig(newConfig);
             updateRuntimeConfig(saved);
+            // worker 是独立进程: 不下发它们还按默认版本号/serverUrl 登录(2026-12-08 版本警告刷屏)
+            if (provider && typeof provider.syncSystemConfigToWorkers === 'function') provider.syncSystemConfigToWorkers();
             const current = getRuntimeConfig();
             res.json({ ok: true, data: { saved, current } });
         } catch (e) {
@@ -2690,6 +2693,7 @@ app.use('/api', (req, res, next) => {
             const defaultConfig = getDefaultSystemConfig();
             store.setSystemConfig(defaultConfig);
             updateRuntimeConfig(defaultConfig);
+            if (provider && typeof provider.syncSystemConfigToWorkers === 'function') provider.syncSystemConfigToWorkers();
             const current = getRuntimeConfig();
             res.json({ ok: true, data: { saved: defaultConfig, current } });
         } catch (e) {

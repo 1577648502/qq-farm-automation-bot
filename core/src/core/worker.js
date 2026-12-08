@@ -3,13 +3,17 @@ const process = require('node:process');
  * 子进程 Worker - 负责运行单个账号的挂机逻辑
  */
 const { parentPort, workerData } = require('node:worker_threads');
-const { CONFIG } = require('../config/config');
+const { CONFIG, updateRuntimeConfig } = require('../config/config');
 // 线程模式下从 workerData 读取启动模式
 if (parentPort && workerData && workerData.startupMode === 'code_refresh') {
     process.env.FARM_STARTUP_MODE = 'code_refresh';
 }
 const { getLevelExpProgress } = require('../config/gameConfig');
-const { getAutomation, getPreferredSeed, getConfigSnapshot, applyConfigSnapshot, getBuyBookConfig, getAutumnWishConfig, getHappyShareEnabled, getMugeEnabled, getMilkTeaConfig, getActivityStatus, getAdGiftEnabled, getLimitedPackConfig, getCollectionEnabled, getMapleConfig } = require('../models/store');
+const { getAutomation, getPreferredSeed, getConfigSnapshot, applyConfigSnapshot, getBuyBookConfig, getAutumnWishConfig, getHappyShareEnabled, getMugeEnabled, getMilkTeaConfig, getActivityStatus, getAdGiftEnabled, getLimitedPackConfig, getCollectionEnabled, getMapleConfig, getSystemConfig } = require('../models/store');
+// ⚠ 2026-12-08: worker 是独立进程, 不会继承主进程的 CONFIG —— 面板上改 clientVersion
+//   只在主进程生效, worker 一直按 config.js 的默认版本号登录, 于是「版本跟进」警告永远刷。
+//   启动时以磁盘上的系统配置为准, 运行中由 system_config_sync 消息热更新。
+try { updateRuntimeConfig(getSystemConfig() || {}); } catch { /* 读不到就用默认 */ }
 const { checkAndClaimEmails } = require('../services/email');
 const { getEmailDailyState } = require('../services/email');
 const { checkFarm, startFarmCheckLoop, stopFarmCheckLoop, refreshFarmCheckLoop, restartFertilizerBuyCheckTimer, getLandsDetail, getAvailableSeeds, buySeed, buyGrassSeed, runFarmOperation, runFertilizerByConfig, operateSingleLand } = require('../services/farm');
@@ -1349,6 +1353,17 @@ onMasterMessage(async (msg) => {
             handleApiCall(msg);
         } else if (msg.type === 'config_sync') {
             applyRuntimeConfig(msg.config || {}, true);
+        } else if (msg.type === 'system_config_sync') {
+            // 面板改了 serverUrl / clientVersion → 立刻换掉本进程 CONFIG 并重连生效
+            try {
+                updateRuntimeConfig(msg.config || {});
+                log('系统', `客户端配置已更新: 版本 ${CONFIG.clientVersion} / 服务器 ${CONFIG.serverUrl} —— 重连以生效`, {
+                    module: 'system', event: '系统配置同步', result: 'ok',
+                });
+                if (isRunning) reconnect(null);   // null = 复用 savedCode, 不打断退避计时
+            } catch (e) {
+                log('系统', `系统配置同步失败: ${e && e.message}`, { module: 'system', event: '系统配置同步', result: 'error' });
+            }
         }
     } catch (e) {
         sendToMaster({ type: 'error', error: e.message });

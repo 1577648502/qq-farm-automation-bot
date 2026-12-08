@@ -17,6 +17,7 @@ function createDataProvider(options) {
         addAccountLog,
         nextConfigRevision,
         broadcastConfigToWorkers,
+        broadcastSystemConfigToWorkers,
         startWorker,
         stopWorker,
         restartWorker,
@@ -580,6 +581,12 @@ function createDataProvider(options) {
         publishMapleShareCard: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'publishMapleShareCard', {}),
         listMapleShareCards: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'listMapleShareCards', {}),
         sellMapleTo: (accountRef, opts) => callWorkerApi(resolveAccountRefId(accountRef), 'sellMapleTo', { ...(opts || {}) }),
+        // 系统配置(版本号/serverUrl)改完 → 推给 worker; 否则它们还按启动时的默认版本号登录,
+        // 面板上「版本跟进」警告点了更新也消不掉(2026-12-08 线上)。
+        syncSystemConfigToWorkers: () => {
+            if (typeof broadcastSystemConfigToWorkers === 'function') broadcastSystemConfigToWorkers();
+            return { ok: true };
+        },
         // 「其他号都卖给账号6」: 直接落盘配置(不经 worker), 下一轮 interval 生效
         setMapleSellTarget: (accountRef, opts) => {
             const accountId = resolveAccountRefId(accountRef);
