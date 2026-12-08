@@ -1153,6 +1153,11 @@ async function runAuto(cfg = {}, breaker = null) {
                 out.sellTarget = targetNote || `自己摊(${r.targetName || ''})`;
                 out.unitPrice = r.unitPrice || 0;
                 if (targetTier) out.sellTier = targetTier.tierName;
+            } else {
+                // 没蜜薯可卖/额度满 也要回显"这轮瞄的是谁", 否则面板看不出指定目标有没有生效
+                out.sellTarget = targetNote || `自己摊(${r.targetName || ''})`;
+                out.sellSkippedReason = r.reason || '跳过';
+                if (targetTier) out.sellTier = targetTier.tierName;
             }
         }
         if (cfg.autoExchange && Array.isArray(cfg.exchangeRules) && cfg.exchangeRules.length > 0) {
