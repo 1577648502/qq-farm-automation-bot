@@ -864,21 +864,31 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
     let quotaLeft = 0;
     let coin = 0;
 
+    // 跨摊卖的凭证字段位置: #3 是 2026-12-06 实证的(cmd92 请求侧 #2 实证通过, 卖出侧 #3 同构)。
+    // ⚠ 但蜜薯=0 时服务端先报 1034178「蜜薯不足」, 凭证校验在库存检查之后 —— cmd93 的
+    //   "#3 对不对"在没货时无法 A/B。所以第一次真卖出前, 万一凭证位置挪了,
+    //   同一轮里依次试 #4 / #5, 不把整轮卖薯废成 1034184。
+    let descField = 3;
+    const descFieldCandidates = (!selfStall && shareDesc && shareDesc.length) ? [3, 4, 5] : [0];
+
     while (remaining > 0 && rounds < MAX_SELL_ROUNDS) {
         rounds += 1;
-        // #1 目标摊 gid, #2 数量, #3 店主分享卡片凭证(跨摊卖必需, 卖自己摊不带)
-        const payloadParts = [encodeVarintField(1, gid), encodeVarintField(2, remaining)];
-        if (!selfStall && shareDesc && shareDesc.length) payloadParts.push(encodeBytesField(3, shareDesc));
-        const payloadBytes = Buffer.concat(payloadParts);
-        const r = await op(CMD_SELL, CMD_SELL + FIELD_OFFSET, payloadBytes);
+        // #1 目标摊 gid, #2 数量, #3(兜底 #4/#5) 店主分享卡片凭证(跨摊卖必需, 卖自己摊不带)
+        let r = null;
+        for (const fld of descFieldCandidates) {
+            const payloadParts = [encodeVarintField(1, gid), encodeVarintField(2, remaining)];
+            if (fld) payloadParts.push(encodeBytesField(fld, shareDesc));
+            r = await op(CMD_SELL, CMD_SELL + FIELD_OFFSET, Buffer.concat(payloadParts));
+            if (r.ok || r.errorCode !== 1034184) { if (fld) descField = fld; break; }
+        }
         if (!r.ok) {
             // 1034178 蜜薯不足: 背包数与摊上存量读了旧值/服务端库存对不上时可能撞上,
             // 不是持续性故障 —— 按「这批没得卖」收尾, 已卖掉的部分照常入账。
             // 1034184 分享链接已失效: 跨摊卖没带/带了过期凭证 → 让店主先发一次卡片
             if (r.errorCode === 1034184) {
                 return {
-                    ok: false, targetGid: gid, code: 1034184,
-                    reason: `跨摊卖被拒(1034184 分享链接已失效): 需要目标摊位账号先发布分享卡片${shareDesc ? '(当前卡片已过期)' : '(还没有卡片)'} — 可在该账号面板点「分享我的摊位」`,
+                    ok: false, targetGid: gid, code: 1034184, descField,
+                    reason: `跨摊卖被拒(1034184 分享链接已失效): 需要目标摊位账号先发布分享卡片${shareDesc ? `(当前卡片已过期, 已试过凭证放在 #3/#4/#5)` : '(还没有卡片)'} — 可在该账号面板点「分享我的摊位」`,
                 };
             }
             if (r.errorCode === 1034178 || /蜜薯不足/.test(r.reason || '')) {

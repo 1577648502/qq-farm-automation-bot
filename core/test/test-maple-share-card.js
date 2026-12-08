@@ -189,6 +189,29 @@ const maple = require(`${SB}/src/services/maple-market`);
         check('自摊 payload 不含凭证字段', !!seen && !seen.includes(varint((3 << 3) | 2)), seen && seen.toString('hex'));
     }
 
+    section('7. 凭证位置兜底: #3 被拒 → 同一轮改试 #4 卖成功');
+    {
+        // 线上现状: 蜜薯=0 时 cmd93 先报 1034178, 凭证校验在其后 → "#3 对不对"没法 A/B。
+        // 这里模拟服务端把凭证挪到 #4 的版本, 确认 sellPotato 会自己换位置而不是整轮报废。
+        const tries = [];
+        const keyOf = (fld) => Buffer.from([(fld << 3) | 2]).toString('hex');
+        behavior = {
+            92: () => reply(92, stallInfo({ ownerGid: OWNER_GID })),
+            93: (payload) => {
+                const hex = payload.toString('hex');
+                const fld = [3, 4, 5].find((n) => hex.includes(keyOf(n) + varint(DESC.length).toString('hex') + DESC.toString('hex')));
+                tries.push(fld || 0);
+                // 注意: stub 只把"返回字符串"当业务错误; 直接 throw 会丢 code
+                if (fld !== 4) return 'gamepb.activitypb.ActivityService.Operate 错误: code=1034184 分享链接已失效，请重新联系店主分享';
+                return reply(93, Buffer.concat([f(1, 4), f(2, 158), f(3, 632), f(4, 7991), f(5, 6422)]));
+            },
+        };
+        const r = await maple.sellToGid(OWNER_GID, 4);
+        check('换了字段后卖成功', r.ok === true, r);
+        check('卖了 4 个', r.soldCount === 4, r.soldCount);
+        check('依次试过 #3 → #4', tries.join(',') === '3,4', tries);
+    }
+
     finish();
 })().catch((e) => {
     console.error(e);
