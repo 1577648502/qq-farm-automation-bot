@@ -1984,6 +1984,54 @@ app.use('/api', (req, res, next) => {
         }
     });
 
+    // ===== 图鉴激活计划(2026-12-08) =====
+    // GET  /api/illustrated/plan?mode=normal|golden|both  未激活清单 + 每条能不能种
+    // POST /api/illustrated/plan/run  { mode?, maxTargets? }  手动跑一轮(买 1 颗 → 种 1 块)
+    // POST /api/illustrated/plan/sync  把已激活的补进 done(永不再种)
+    app.get('/api/illustrated/plan', async (req, res) => {
+        const id = getAccId(req);
+        if (!id) return res.status(400).json({ ok: false });
+        if (!checkAccountAccess(req, id)) {
+            return res.status(403).json({ ok: false, error: '无权访问此账号' });
+        }
+        try {
+            const data = await provider.getIllustratedPlan(id, String(req.query.mode || ''));
+            res.json({ ok: true, data });
+        } catch (e) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/illustrated/plan/run', async (req, res) => {
+        const id = getAccId(req);
+        if (!id) return res.status(400).json({ ok: false });
+        if (!checkAccountAccess(req, id)) {
+            return res.status(403).json({ ok: false, error: '无权访问此账号' });
+        }
+        try {
+            const body = req.body || {};
+            const data = await provider.runIllustratedPlan(id, String(body.mode || ''), Number(body.maxTargets) || 1);
+            res.json({ ok: true, data });
+        } catch (e) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/illustrated/plan/sync', async (req, res) => {
+        const id = getAccId(req);
+        if (!id) return res.status(400).json({ ok: false });
+        if (!checkAccountAccess(req, id)) {
+            return res.status(403).json({ ok: false, error: '无权访问此账号' });
+        }
+        try {
+            const body = req.body || {};
+            const data = await provider.syncIllustratedPlan(id, String(body.mode || ''));
+            res.json({ ok: true, data });
+        } catch (e) {
+            handleApiError(res, e);
+        }
+    });
+
     app.get('/api/bag', async (req, res) => {
         const id = getAccId(req);
         if (!id) return res.status(400).json({ ok: false });
@@ -2459,6 +2507,10 @@ app.use('/api', (req, res, next) => {
                     ranchCubExclude,
                     ranchCubFallbackStrategy,
                     plantSeedExclude,
+                    // 图鉴激活计划(2026-12-08): off/normal/golden/both
+                    illustratedPlanMode: (id && typeof store.getIllustratedPlanMode === 'function')
+                        ? store.getIllustratedPlanMode(id)
+                        : 'off',
                     // 防封号(低调)模式
                     stealthEnabled: !!stealth.enabled,
                     stealthOnlineMinMinutes: stealth.onlineMinMinutes,

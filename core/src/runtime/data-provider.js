@@ -129,6 +129,10 @@ function createDataProvider(options) {
         getBag: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getBag'),
         getIllustrated: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getIllustrated'),
         claimIllustrated: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'claimIllustrated'),
+        // 图鉴激活计划(2026-12-08): mode 不传就由 worker 用 config_sync 下来的当前设置
+        getIllustratedPlan: (accountRef, mode) => callWorkerApi(resolveAccountRefId(accountRef), 'getIllustratedPlan', mode || ''),
+        runIllustratedPlan: (accountRef, mode, maxTargets) => callWorkerApi(resolveAccountRefId(accountRef), 'runIllustratedPlan', mode || '', maxTargets || 1),
+        syncIllustratedPlan: (accountRef, mode) => callWorkerApi(resolveAccountRefId(accountRef), 'syncIllustratedPlan', mode || ''),
         getWeatherOverview: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getWeatherOverview'),
         buyWeatherBottle: (accountRef, count) => callWorkerApi(resolveAccountRefId(accountRef), 'buyWeatherBottle', [count || 1]),
         useWeatherBottleOnFriend: (accountRef, friendUid) => callWorkerApi(resolveAccountRefId(accountRef), 'useWeatherBottleOnFriend', [friendUid]),
@@ -211,6 +215,8 @@ function createDataProvider(options) {
             const snapshot = {
                 plantingStrategy,
                 preferredSeedId,
+                // 图鉴激活计划(2026-12-08): off/normal/golden/both
+                illustratedPlanMode: body.illustratedPlanMode,
                 // 牧场幼崽策略(独立于农场种植策略)
                 ranchCubStrategy: body.ranchCubStrategy,
                 ranchCubPriority: body.ranchCubPriority,

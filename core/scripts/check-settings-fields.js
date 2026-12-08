@@ -75,10 +75,12 @@ const WORKER_SYNC_REQUIRED = [
     // 以薯换福(2026-12-08): 一个 maple 字段都没下发过 → 保存后 worker 里是旧值
     'mapleEnabled', 'mapleSell', 'mapleSellMinTier', 'mapleSellTargetGid',
     'mapleAutoExchange', 'mapleExchangeRules',
+    // 图鉴激活计划(2026-12-08): 不下发 worker 就永远读 off, 设置里选了也不种图鉴
+    'illustratedPlanMode',
 ];
 
 // 只关心这些前缀(避免把 intervals/ui 等历史噪音算进来)
-const WATCH = /^(?:rob|buyBook|stealth|fertilizer|plant|bagSeed|steal|giftCode|refreshShop)/;
+const WATCH = /^(?:rob|buyBook|stealth|fertilizer|plant|bagSeed|steal|giftCode|refreshShop|illustrated)/;
 
 // 前端有意做的字段别名(读取侧用短名, 前端再映射成长名)
 const ALIASES = {

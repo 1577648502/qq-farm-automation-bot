@@ -45,6 +45,10 @@ function createRuntimeState(options) {
             plantSeedExclude: store.getPlantSeedExclude(accountId),
             plantingStrategy: store.getPlantingStrategy(accountId),
             preferredSeedId: store.getPreferredSeed(accountId),
+            // 图鉴激活计划(2026-12-08): 不下发 → worker 里 farm.js 永远读 off, 种不出图鉴
+            illustratedPlanMode: (typeof store.getIllustratedPlanMode === 'function'
+                ? store.getIllustratedPlanMode(accountId)
+                : 'off'),
             intervals: store.getIntervals(accountId),
             friendQuietHours: store.getFriendQuietHours(accountId),
             friendBlacklist: store.getFriendBlacklist(accountId),

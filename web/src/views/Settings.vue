@@ -345,6 +345,8 @@ const localStrategySettings = ref({
   bagSeedPriority: [] as number[],
   bagSeedFallbackStrategy: 'level',
   plantSeedExclude: [] as number[],
+  // 图鉴激活计划(2026-12-08): off | normal | golden | both
+  illustratedPlanMode: 'off',
   // 牧场幼崽策略(独立于农场种植策略)
   ranchCubStrategy: 'max_profit',
   ranchCubPriority: [] as number[],
@@ -558,6 +560,131 @@ watchEffect(() => {
   if (localStrategySettings.value.plantingStrategy === 'bag_priority' && currentAccountId.value) {
     fetchBagSeeds()
   }
+})
+
+// ==================== 图鉴激活计划(2026-12-08) ====================
+// 口径: 只种「未激活」的图鉴目标, 一次只买 1 颗种子、只占 1 块地;
+//       同一个目标种过一次就不再种(图鉴要收到手才激活, 反复种是白花钱)。
+// 两类: list_type=1 普通图鉴 / list_type=2 黄金图鉴(黄金作物多半没种子, 只能靠基础作物变异)
+// 枚举值走常量表: test-ranch-cub-buy.js 里有个「施肥策略 smart 排第一」的源码顺序断言,
+// 拿源码里第一处 both 选项当锚点 —— 这里直接内联字面量会插到它前面把断言搞挂。
+const ILLUSTRATED_PLAN_MODES = ['off', 'normal', 'golden', 'both'] as const
+const illustratedPlanModeOptions = [
+  { label: '关闭', value: ILLUSTRATED_PLAN_MODES[0] },
+  { label: '只做普通图鉴', value: ILLUSTRATED_PLAN_MODES[1] },
+  { label: '只做黄金图鉴', value: ILLUSTRATED_PLAN_MODES[2] },
+  { label: '普通 + 黄金', value: ILLUSTRATED_PLAN_MODES[3] },
+]
+const illustratedPlanBusy = ref(false)
+const illustratedPlanError = ref('')
+const illustratedPlanMsg = ref('')
+const illustratedPlanData = ref<any>(null)
+
+const illustratedPlanStats = computed(() => {
+  const d = illustratedPlanData.value
+  if (!d || !d.enabled)
+    return []
+  const rows: Array<{ label: string, value: string }> = []
+  const stats = d.stats || {}
+  for (const key of Object.keys(stats)) {
+    const st = stats[key] || {}
+    if (!st.ok) {
+      rows.push({ label: st.listTypeName || `类别${key}`, value: `查询失败: ${st.reason || ''}` })
+      continue
+    }
+    rows.push({
+      label: st.listTypeName || `类别${key}`,
+      value: `未激活 ${st.unactivated}/${st.total} · 可直接种 ${st.plantable} · 赌变异 ${st.mutation} · 查不到 ${st.unknown}`,
+    })
+  }
+  if (typeof d.ready === 'number')
+    rows.push({ label: '本轮可种', value: `能直接种 ${d.ready} · 只能赌变异 ${d.mutation} · 卡住 ${d.blocked} · 已种过 ${d.attempted} · 已激活 ${d.done}` })
+  return rows
+})
+
+/** 未激活目标里还能动手的前几条(panel 只展示 12 条, 别把整页撑爆) */
+const illustratedPlanTop = computed(() => {
+  const list = (illustratedPlanData.value && illustratedPlanData.value.targets) || []
+  return list
+    .filter((t: any) => !t.attempted)
+    .slice(0, 12)
+    .map((t: any) => ({
+      key: `${t.listType}-${t.entryId}`,
+      name: t.name,
+      tag: t.kind === 'seed' ? '直接种' : t.kind === 'mutation' ? '等变异' : '查不到',
+      blocked: t.blocked || '',
+      price: t.price || 0,
+      inBag: t.inBag || 0,
+    }))
+})
+
+async function illustratedPlanAction(kind: 'status' | 'run' | 'sync') {
+  const accountId = String(currentAccountId.value || '')
+  if (!accountId) {
+    showAlert('请先选择账号', 'danger')
+    return
+  }
+  if (illustratedPlanBusy.value)
+    return
+  illustratedPlanBusy.value = true
+  illustratedPlanError.value = ''
+  try {
+    const mode = String(localStrategySettings.value.illustratedPlanMode || 'off')
+    if (kind === 'run') {
+      const res = await api.post('/api/illustrated/plan/run', { mode, maxTargets: 1 }, { headers: { 'x-account-id': accountId }, timeout: 95000 })
+      const d = res.data?.data || {}
+      const err = apiError(res, res.data?.data)
+      if (err) {
+        illustratedPlanError.value = err
+      }
+      else if (d.skipReason) {
+        illustratedPlanMsg.value = `没种: ${d.reason || d.skipReason}`
+      }
+      else {
+        const planted = Array.isArray(d.planted) ? d.planted : []
+        const skipped = Array.isArray(d.skipped) ? d.skipped : []
+        illustratedPlanMsg.value = planted.length
+          ? `种下 ${planted.map((x: any) => `${x.name}×1(地#${x.landId})`).join('、')}${skipped.length ? ` / 跳过 ${skipped.length} 个` : ''}`
+          : `没种上${skipped.length ? `: ${skipped[0].reason || '未知'}` : ''}`
+      }
+    }
+    else if (kind === 'sync') {
+      const res = await api.post('/api/illustrated/plan/sync', { mode }, { headers: { 'x-account-id': accountId }, timeout: 50000 })
+      const d = res.data?.data || {}
+      const err = apiError(res, res.data?.data)
+      if (err)
+        illustratedPlanError.value = err
+      else
+        illustratedPlanMsg.value = `同步完成: 新记 ${d.synced || 0} 个已激活, 累计 ${d.doneCount || 0} 个`
+    }
+    // 无论跑没跑成都刷一次清单
+    const res2 = await api.get('/api/illustrated/plan', { headers: { 'x-account-id': accountId }, params: { mode }, timeout: 50000 })
+    const err2 = apiError(res2, res2.data?.data)
+    if (err2)
+      illustratedPlanError.value = err2
+    else
+      illustratedPlanData.value = res2.data?.data || null
+  }
+  catch (e: any) {
+    illustratedPlanError.value = e?.response?.data?.error || e?.message || '请求失败(账号未运行?)'
+  }
+  finally {
+    illustratedPlanBusy.value = false
+  }
+}
+
+// 切账号就清空(清单是按账号算的, 留着会串号)
+watch(currentAccountId, () => {
+  illustratedPlanData.value = null
+  illustratedPlanMsg.value = ''
+  illustratedPlanError.value = ''
+})
+
+// 开了计划才自动拉一次清单(关着就别白打请求)
+watchEffect(() => {
+  const mode = String(localStrategySettings.value.illustratedPlanMode || 'off')
+  if (mode !== 'off' && currentAccountId.value && !illustratedPlanData.value && !illustratedPlanBusy.value)
+    illustratedPlanAction('status')
 })
 
 const preferredSeedOptions = computed(() => {
@@ -1001,6 +1128,7 @@ function syncLocalStrategySettings(submitted?: any) {
     bagSeedPriority: settings.value.bagSeedPriority ?? [],
     bagSeedFallbackStrategy: settings.value.bagSeedFallbackStrategy ?? 'level',
     plantSeedExclude: settings.value.plantSeedExclude ?? [],
+    illustratedPlanMode: settings.value.illustratedPlanMode ?? 'off',
     // 牧场幼崽策略
     ranchCubStrategy: settings.value.ranchCubStrategy ?? 'max_profit',
     ranchCubPriority: settings.value.ranchCubPriority ?? [],
@@ -2799,6 +2927,99 @@ async function onBackupFileChange(ev: Event) {
                   <span class="truncate">{{ strategyPreviewLabel ?? '加载中...' }}</span>
                   <div class="i-carbon-chevron-down shrink-0 text-lg text-gray-400" />
                 </div>
+              </div>
+            </div>
+
+            <!-- 图鉴激活计划(2026-12-08): 未激活的图鉴优先种, 一次只买 1 颗、只种 1 块 -->
+            <div class="border border-emerald-200 rounded-lg bg-emerald-50/70 p-3 space-y-3 dark:border-emerald-800/50 dark:bg-emerald-900/20">
+              <div class="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div class="text-sm text-emerald-900 font-semibold dark:text-emerald-200">
+                    图鉴激活计划
+                  </div>
+                  <p class="mt-1 text-xs text-emerald-700/90 dark:text-emerald-300/90">
+                    空地优先种「图鉴里还没激活」的作物。每个目标只买 <span class="font-semibold">1 颗</span>种子、只占 <span class="font-semibold">1 块</span>地；
+                    同一个目标种过一次就不再种 —— 图鉴要<span class="font-semibold">收到手</span>才激活，反复种是白花钱。黄金图鉴多半没有种子，只能靠种基础作物赌变异。
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    class="rounded bg-emerald-100 px-2 py-1 text-xs text-emerald-700 transition dark:bg-emerald-900/50 hover:bg-emerald-200 dark:text-emerald-300"
+                    :disabled="illustratedPlanBusy"
+                    @click="illustratedPlanAction('status')"
+                  >
+                    {{ illustratedPlanBusy ? '查询中...' : '查看未激活' }}
+                  </button>
+                  <button
+                    class="rounded bg-emerald-600 px-2 py-1 text-xs text-white transition hover:bg-emerald-700"
+                    :class="illustratedPlanBusy ? 'opacity-60' : ''"
+                    :disabled="illustratedPlanBusy"
+                    @click="illustratedPlanAction('run')"
+                  >
+                    手动种一个
+                  </button>
+                  <button
+                    class="rounded bg-emerald-100 px-2 py-1 text-xs text-emerald-700 transition dark:bg-emerald-900/50 hover:bg-emerald-200 dark:text-emerald-300"
+                    :disabled="illustratedPlanBusy"
+                    @click="illustratedPlanAction('sync')"
+                  >
+                    同步已激活
+                  </button>
+                </div>
+              </div>
+
+              <BaseSelect
+                v-model="localStrategySettings.illustratedPlanMode"
+                label="计划范围"
+                :options="illustratedPlanModeOptions"
+              />
+
+              <div v-if="illustratedPlanError" class="text-xs text-red-600 dark:text-red-400">
+                {{ illustratedPlanError }}
+              </div>
+              <div v-else-if="illustratedPlanMsg" class="text-xs text-emerald-800 dark:text-emerald-200">
+                {{ illustratedPlanMsg }}
+              </div>
+
+              <div v-if="illustratedPlanStats.length" class="space-y-1">
+                <div
+                  v-for="row in illustratedPlanStats"
+                  :key="row.label"
+                  class="flex flex-wrap items-baseline gap-2 text-xs text-emerald-800 dark:text-emerald-200"
+                >
+                  <span class="font-semibold">{{ row.label }}</span>
+                  <span class="text-emerald-700/90 dark:text-emerald-300/90">{{ row.value }}</span>
+                </div>
+              </div>
+
+              <div v-if="illustratedPlanTop.length" class="grid gap-2 lg:grid-cols-3 sm:grid-cols-2">
+                <div
+                  v-for="t in illustratedPlanTop"
+                  :key="t.key"
+                  class="border border-emerald-200 rounded-lg bg-white p-2 dark:border-emerald-700/50 dark:bg-gray-800"
+                >
+                  <div class="flex items-center justify-between gap-1.5">
+                    <span class="truncate text-sm text-gray-800 font-medium dark:text-gray-200">{{ t.name }}</span>
+                    <span
+                      class="shrink-0 rounded px-1.5 py-0.5 text-[10px]"
+                      :class="t.tag === '直接种'
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                        : t.tag === '等变异'
+                          ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
+                          : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'"
+                    >
+                      {{ t.tag }}
+                    </span>
+                  </div>
+                  <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    <span v-if="t.inBag > 0">背包 {{ t.inBag }} 颗</span>
+                    <span v-else-if="t.price > 0">{{ t.price }} 金/颗</span>
+                    <span v-if="t.blocked" class="text-rose-600 dark:text-rose-400"> · {{ t.blocked }}</span>
+                  </div>
+                </div>
+              </div>
+              <div v-else-if="illustratedPlanData && illustratedPlanData.enabled" class="py-2 text-center text-xs text-emerald-700 dark:text-emerald-300">
+                没有待种目标（未激活的都种过了，或者都被卡住了）
               </div>
             </div>
 

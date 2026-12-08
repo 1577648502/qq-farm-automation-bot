@@ -445,7 +445,12 @@ function createWorkerManager(options) {
                     : (method === 'sellMaplePotato' ? 60000
                         : (method === 'redeemGiftCodes' ? 300000
                             // runRefreshShop: 最多 3 轮 × 4 格(每格间隔 1~3s) + 广告阶梯等待(最长 32s)
-                            : (method === 'runRefreshShop' ? 180000 : 10000)))));
+                            : (method === 'runRefreshShop' ? 180000
+                                // 图鉴计划: 要拉图鉴(1~2 次 RPC) + 商店 + 背包, 10s 不够
+                                : (method === 'getIllustratedPlan' ? 45000
+                                    // runIllustratedPlan: 再叠加 买 1 颗 + 种 1 块
+                                    : (method === 'runIllustratedPlan' ? 90000
+                                        : (method === 'syncIllustratedPlan' ? 45000 : 10000))))))));
             managerScheduler.setTimeoutTask(`api_timeout_${accountId}_${id}`, timeoutMs, () => {
                 if (worker.requests.has(id)) {
                     worker.requests.delete(id);

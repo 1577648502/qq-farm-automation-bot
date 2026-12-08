@@ -5,7 +5,7 @@
 const protobuf = require('protobufjs');
 const { CONFIG, PlantPhase, PHASE_NAMES } = require('../config/config');
 const { getPlantNameBySeedId, formatGrowTime, getPlantGrowTime, getAllSeeds, getPlantById, getPlantBySeedId, resolveMutationInfo, isGoldenPlant } = require('../config/gameConfig');
-const { isAutomationOn, getPreferredSeed, getAutomation, getPlantingStrategy, getBagSeedPriority, getBagSeedFallbackStrategy, getPlantSeedExclude, getFertilizerBuyOrganicCount, getFertilizerBuyOrganicThresholdHours, getFertilizerBuyNormalCount, getFertilizerBuyNormalThresholdHours, getFertilizerBuyCheckIntervalMinutes } = require('../models/store');
+const { isAutomationOn, getPreferredSeed, getAutomation, getPlantingStrategy, getBagSeedPriority, getBagSeedFallbackStrategy, getPlantSeedExclude, getIllustratedPlanMode, getFertilizerBuyOrganicCount, getFertilizerBuyOrganicThresholdHours, getFertilizerBuyNormalCount, getFertilizerBuyNormalThresholdHours, getFertilizerBuyCheckIntervalMinutes } = require('../models/store');
 const { sendMsgAsync, getUserState, networkEvents, getWsErrorState } = require('../utils/network');
 const { createFailureBreaker } = require('../utils/failure-breaker');
 // 巡田整轮异常的连续失败熔断: 连挂 3 次暂停 30 分钟(防未知故障每轮刷屏)
@@ -1316,6 +1316,45 @@ async function autoPlantEmptyLands(deadLandIds, emptyLandIds) {
 
     if (landsToPlant.length === 0) return;
 
+    // ===== 图鉴激活计划(优先) =====
+    // 用户口径: 没激活的图鉴优先种, 但一次只买 1 颗、只占 1 块地, 且同一个目标只种一次
+    // (图鉴要收到手才激活, 反复种是白花钱)。种完的地从本轮空地里扣掉, 剩下的照原策略种。
+    try {
+        // 懒加载: illustrated-plan 会反过来 require 本模块(买种子/种植/商店), 顶层互相 require 会成环
+        const illustratedPlan = require('./illustrated-plan');
+        const planMode = illustratedPlan.normalizeMode(getIllustratedPlanMode());
+        if (planMode !== 'off') {
+            const plan = await illustratedPlan.runPlanOnce({
+                accountId: process.env.FARM_ACCOUNT_ID || '',
+                mode: planMode,
+                emptyLandIds: landsToPlant,
+                level: toNum(state && state.level) || 0,
+            });
+            const usedLandIds = (plan && plan.planted ? plan.planted : [])
+                .flatMap(p => (Array.isArray(p.landIds) && p.landIds.length ? p.landIds : [p.landId]))
+                .map(toNum).filter(Boolean);
+            if (usedLandIds.length) {
+                for (const id of usedLandIds) {
+                    const idx = landsToPlant.indexOf(id);
+                    if (idx >= 0) landsToPlant.splice(idx, 1);
+                }
+            }
+            if (plan && plan.planted && plan.planted.length) {
+                log('图鉴', `图鉴计划: 本轮占用 ${usedLandIds.length} 块地种未激活图鉴, 剩余 ${landsToPlant.length} 块走正常策略`, {
+                    module: 'farm', event: '图鉴计划', result: 'ok', plantedCount: plan.planted.length,
+                });
+            }
+            if (plan && !plan.ok && plan.reason) {
+                logWarn('图鉴', `图鉴计划跳过: ${plan.reason}`, { module: 'farm', event: '图鉴计划', result: 'skip' });
+            }
+        }
+    } catch (e) {
+        logWarn('图鉴', `图鉴计划异常(不影响正常种植): ${String((e && e.message) || e).slice(0, 80)}`, {
+            module: 'farm', event: '图鉴计划', result: 'error',
+        });
+    }
+    if (landsToPlant.length === 0) return;
+
     const accountStrategy = String(getPlantingStrategy() || '').trim();
 
     // 背包种子优先策略
@@ -2494,6 +2533,8 @@ module.exports = {
     getLandsDetail,
     getAvailableSeeds,
     buySeed,
+    getShopInfo,
+    getBagSeedsForPlan: getBagSeeds,
     getGrassSeedGoods,
     buyGrassSeed,
     ensureGrassSeedStock,

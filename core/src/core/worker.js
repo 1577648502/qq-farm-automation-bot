@@ -1919,6 +1919,51 @@ async function handleApiCall(msg) {
             case 'claimIllustrated':
                 result = await require('../services/illustrated').claimIllustratedRewards();
                 break;
+            // ===== 图鉴激活计划(2026-12-08) =====
+            // mode 由 worker 侧 store 现取(config_sync 已下发 illustratedPlanMode);
+            // 传 args[0] 可覆盖(面板预览"如果开黄金图鉴会剩多少"用)
+            case 'getIllustratedPlan': {
+                const planSvc = require('../services/illustrated-plan');
+                const storeMod = require('../models/store');
+                const mode = planSvc.normalizeMode(args[0]
+                    || (typeof storeMod.getIllustratedPlanMode === 'function' ? storeMod.getIllustratedPlanMode() : 'off'));
+                const st = getUserState();
+                result = await planSvc.getPlanStatus({
+                    mode,
+                    accountId: process.env.FARM_ACCOUNT_ID || '',
+                    level: Number(st && st.level) || 0,
+                });
+                break;
+            }
+            // 手动跑一轮: 先问服务端有哪些空地, 再过计划(买 1 颗 → 种 1 块 → 记账)
+            case 'runIllustratedPlan': {
+                const planSvc = require('../services/illustrated-plan');
+                const farmSvc = require('../services/farm');
+                const storeMod = require('../models/store');
+                const mode = planSvc.normalizeMode(args[0]
+                    || (typeof storeMod.getIllustratedPlanMode === 'function' ? storeMod.getIllustratedPlanMode() : 'off'));
+                const st = getUserState();
+                const landsReply = await farmSvc.getAllLands();
+                const status = farmSvc.analyzeLands(landsReply && landsReply.lands ? landsReply.lands : []);
+                result = await planSvc.runPlanOnce({
+                    mode,
+                    accountId: process.env.FARM_ACCOUNT_ID || '',
+                    emptyLandIds: status.empty,
+                    level: Number(st && st.level) || 0,
+                    maxTargets: Number(args[1]) || 1,
+                });
+                result.emptyLandCount = status.empty.length;
+                break;
+            }
+            // 把图鉴里已经 planted=true 的目标补进 done(别的客户端种的也算)
+            case 'syncIllustratedPlan': {
+                const planSvc = require('../services/illustrated-plan');
+                const storeMod = require('../models/store');
+                const mode = planSvc.normalizeMode(args[0]
+                    || (typeof storeMod.getIllustratedPlanMode === 'function' ? storeMod.getIllustratedPlanMode() : 'off'));
+                result = await planSvc.syncActivated({ mode, accountId: process.env.FARM_ACCOUNT_ID || '' });
+                break;
+            }
             case 'getBagSeeds':
                 result = await require('../services/warehouse').getBagSeeds();
                 break;

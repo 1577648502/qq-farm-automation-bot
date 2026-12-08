@@ -66,6 +66,8 @@ export interface SettingsState {
   bagSeedPriority: number[]
   bagSeedFallbackStrategy: string
   plantSeedExclude: number[]
+  // 图鉴激活计划(2026-12-08): off | normal(普通图鉴) | golden(黄金图鉴) | both
+  illustratedPlanMode: string
   // 牧场幼崽策略(独立于农场)
   ranchCubStrategy: string
   ranchCubPriority: number[]
@@ -145,6 +147,7 @@ function createDefaultSettings(): SettingsState {
     bagSeedPriority: [],
     bagSeedFallbackStrategy: 'level',
     plantSeedExclude: [],
+    illustratedPlanMode: 'off',
     intervals: {},
     friendQuietHours: { enabled: false, start: '23:00', end: '07:00' },
     automation: {},
@@ -360,6 +363,7 @@ export const useSettingStore = defineStore('setting', () => {
       settings.value.bagSeedPriority = d.bagSeedPriority ?? []
       settings.value.bagSeedFallbackStrategy = d.bagSeedFallbackStrategy ?? 'level'
       settings.value.plantSeedExclude = d.plantSeedExclude ?? []
+      settings.value.illustratedPlanMode = d.illustratedPlanMode ?? 'off'
       settings.value.robTreasureIntervalMinutes = d.robTreasureIntervalMinutes ?? 10
       settings.value.robMaxPerRun = d.robMaxPerRun ?? 1
       settings.value.robDailyLimit = d.robDailyLimit ?? 20
@@ -442,6 +446,8 @@ export const useSettingStore = defineStore('setting', () => {
         bagSeedPriority: newSettings.bagSeedPriority,
         bagSeedFallbackStrategy: newSettings.bagSeedFallbackStrategy,
         plantSeedExclude: newSettings.plantSeedExclude,
+        // 图鉴激活计划 —— 漏发就保存不了(与 maple*/giftCode 同坑)
+        illustratedPlanMode: newSettings.illustratedPlanMode,
         // 牧场幼崽策略(独立) —— 漏发就不会保存, 表现为"选了没反应"
         ranchCubStrategy: newSettings.ranchCubStrategy,
         ranchCubPriority: newSettings.ranchCubPriority,

@@ -51,6 +51,18 @@ function writeKnownFriendGidsCache(accountId, gids) {
     }
 }
 const ALLOWED_PLANTING_STRATEGIES = ['preferred', 'level', 'max_exp', 'max_fert_exp', 'max_profit', 'max_fert_profit', 'bag_priority'];
+// ---- 图鉴激活计划(2026-12-08) ----
+//   off    关闭
+//   normal 只做普通图鉴(list_type=1)
+//   golden 只做黄金图鉴(list_type=2)
+//   both   两类都做
+// 语义见 services/illustrated-plan.js: 未激活的优先进空地, 一次只买 1 颗、只种 1 块, 见过一次就不再种。
+const ALLOWED_ILLUSTRATED_PLAN_MODES = ['off', 'normal', 'golden', 'both'];
+const DEFAULT_ILLUSTRATED_PLAN_MODE = 'off';
+function normalizeIllustratedPlanMode(v, fallback = DEFAULT_ILLUSTRATED_PLAN_MODE) {
+    const s = String(v || '').trim().toLowerCase();
+    return ALLOWED_ILLUSTRATED_PLAN_MODES.includes(s) ? s : fallback;
+}
 const ALLOWED_BAG_SEED_FALLBACK_STRATEGIES = ALLOWED_PLANTING_STRATEGIES.filter(s => s !== 'bag_priority');
 // 牧场幼崽购买策略(独立于农场的种植策略)
 // 牧场幼崽主策略(对应农场 ALLOWED_PLANTING_STRATEGIES 的牧场版)
@@ -233,6 +245,8 @@ const DEFAULT_ACCOUNT_CONFIG = {
     },
     plantingStrategy: 'max_exp',
     preferredSeedId: 0,
+    // 图鉴激活计划: off/normal/golden/both —— 未激活图鉴优先进空地(见 services/illustrated-plan.js)
+    illustratedPlanMode: DEFAULT_ILLUSTRATED_PLAN_MODE,
     // ---- 牧场幼崽策略: 完全对照农场的三段结构 ----
     //   农场: plantingStrategy(主策略) + bagSeedPriority(背包顺序) + bagSeedFallbackStrategy(第二策略)
     //   牧场: ranchCubStrategy(主策略) + ranchCubPriority(顺序) + ranchCubFallbackStrategy(第二策略)
@@ -503,6 +517,7 @@ function cloneAccountConfig(base = DEFAULT_ACCOUNT_CONFIG) {
             ? String(base.plantingStrategy)
             : DEFAULT_ACCOUNT_CONFIG.plantingStrategy,
         preferredSeedId: Math.max(0, Number.parseInt(base.preferredSeedId, 10) || 0),
+        illustratedPlanMode: normalizeIllustratedPlanMode(base.illustratedPlanMode),
         // 牧场幼崽策略(与农场独立)
         ranchCubStrategy: normalizeRanchCubStrategy(base.ranchCubStrategy),
         ranchCubPriority: (Array.isArray(base.ranchCubPriority) ? base.ranchCubPriority : [])
@@ -1042,6 +1057,7 @@ function getConfigSnapshot(accountId) {
         automation: { ...cfg.automation },
         plantingStrategy: cfg.plantingStrategy,
         preferredSeedId: cfg.preferredSeedId,
+        illustratedPlanMode: cfg.illustratedPlanMode,
         // 牧场幼崽策略(独立于农场)
         ranchCubStrategy: cfg.ranchCubStrategy,
         ranchCubPriority: [...(cfg.ranchCubPriority || [])],
@@ -1140,6 +1156,11 @@ const asBool = (input) => !!input;
 const ACCOUNT_CONFIG_NORMALIZERS = {
     // 种子与种植
     preferredSeedId: clampInt(0, Number.MAX_SAFE_INTEGER, 0),
+    // 图鉴激活计划: 非法值保持原值, 不悄悄改成 off
+    illustratedPlanMode: (v, cur) => {
+        const next = String(v || '').trim().toLowerCase();
+        return ALLOWED_ILLUSTRATED_PLAN_MODES.includes(next) ? next : (cur || DEFAULT_ILLUSTRATED_PLAN_MODE);
+    },
 
     // ⭐ 牧场幼崽策略(与农场独立)。
     //   ⚠ 2026-11-19 线上 bug: 这三个字段原先只在"读取/归一化"路径处理,
@@ -1370,6 +1391,11 @@ function getPreferredSeed(accountId) {
 
 function getPlantingStrategy(accountId) {
     return getAccountConfigSnapshot(accountId).plantingStrategy;
+}
+
+/** 图鉴激活计划模式: off/normal/golden/both */
+function getIllustratedPlanMode(accountId) {
+    return normalizeIllustratedPlanMode(getAccountConfigSnapshot(accountId).illustratedPlanMode);
 }
 
 function getBagSeedPriority(accountId) {
@@ -1989,6 +2015,9 @@ module.exports = {
     isAutomationOn,
     getPreferredSeed,
     getPlantingStrategy,
+    getIllustratedPlanMode,
+    normalizeIllustratedPlanMode,
+    ALLOWED_ILLUSTRATED_PLAN_MODES,
     getRobTreasureIntervalMinutes,
     getRobThrottleConfig,
     getBuyBookConfig,
