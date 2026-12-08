@@ -3613,21 +3613,21 @@ async function onBackupFileChange(ev: Event) {
             <AutoTaskCard
               v-if="localAutomationSettings.mapleEnabled"
               title="以薯换福（11/25 – 12/09）"
-              desc="自动领红薯种子（每天一次，种子进背包后走种植流程）+ 自动卖蜜薯到自己摊位（24:00 按 80 金清仓，远低于摊位价，所以有就卖）"
+              desc="自动领红薯种子（每天一次，种子进背包后走种植流程）+ 自动卖蜜薯：多账号比价，卖给出价最高的那个摊（24:00 服务端按基础价强制清仓，所以有货就卖，不会压着不卖）"
             >
               <div class="flex flex-wrap items-center gap-3 border border-gray-200 rounded px-2.5 py-2 dark:border-gray-700">
                 <BaseSwitch v-model="localAutomationSettings.mapleSell" label="自动卖蜜薯（全部卖出）" />
                 <BaseSwitch v-model="localAutomationSettings.mapleAutoExchange" label="自动兑换（按左侧活动页配置）" />
               </div>
               <div v-if="localAutomationSettings.mapleSell" class="mt-2 flex flex-wrap items-center gap-2 border border-gray-200 rounded px-2.5 py-2 dark:border-gray-700">
-                <span class="text-xs text-gray-500 dark:text-gray-400">价格门槛（多账号比价刷到最高的卖，不到门槛不卖）:</span>
+                <span class="text-xs text-gray-500 dark:text-gray-400">期望档位（2026-12-08 起：始终卖给自己所有号里出价最高的那家；档位只用于日志标注，不再拦着不卖）:</span>
                 <select
                   v-model.number="localAutomationSettings.mapleSellMinTier"
                   class="border border-gray-300 rounded bg-white px-2 py-1 text-xs dark:border-gray-600 dark:bg-gray-800"
                 >
-                  <option :value="0">不限（有就卖）</option>
-                  <option :value="2">高价（普通不卖）</option>
-                  <option :value="3">超高价（只卖最高）</option>
+                  <option :value="0">不限（标注用）</option>
+                  <option :value="2">想卖高价（有超高价时卖超高价）</option>
+                  <option :value="3">想卖超高价（降档时日志提醒）</option>
                 </select>
               </div>
               <template #note>

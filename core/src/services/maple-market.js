@@ -1140,14 +1140,12 @@ async function runAuto(cfg = {}, breaker = null) {
                     // 候选列表也带上档位, 页面/日志用
                     for (const row of p.rows) row.priceTier = priceTierOf(row.effPrice).tierName;
                     const bestTier = priceTierOf(p.best.effPrice);
+                    // ⭐ 2026-12-08 用户要求改语义: 自动卖 = 卖到「自己所有号里出价最高的那个摊」,
+                    //   不再是"不到门槛就不卖"。理由: 服务端 24:00 会按基础价强制清仓,
+                    //   留着不卖纯亏 —— 有高价就卖高价, 只有普通就卖最高的普通。
+                    //   cfg.sellMinTier 退化成"期望档位", 只在降档时打一条日志, 不再拦截。
                     if (minTierId > 0 && bestTier.tierId < minTierId) {
-                        // 不到门槛: 记录本轮跳过原因, 蜜薯留着
-                        out.sellSkipped = {
-                            reason: `最高可卖 ${p.best.effPrice}(${bestTier.tierName}) 不到门槛(${minTierId === 2 ? '高价' : minTierId === 3 ? '超高价' : `tier${minTierId}`})`,
-                            bestEffPrice: p.best.effPrice,
-                            bestTier: bestTier.tierName,
-                        };
-                        return { ok: true, ...out };
+                        out.sellTierNote = `降档卖: 期望${minTierId === 3 ? '超高价' : minTierId === 2 ? '高价' : `tier${minTierId}`}, 全号最高只有 ${p.best.effPrice}(${bestTier.tierName})`;
                     }
                     targetGid = p.best.gid;
                     targetTier = bestTier;

@@ -156,6 +156,27 @@ const T = maple.__testing;
         T.setProbeSellTargetsImpl(null);
     }
 
+    // ===== 10. 卖给出价最高的号(2026-12-08 用户改语义) =====
+    // 需求: 自动卖 = 卖给自己所有号里**出价最高**的那个摊; 不再"不到门槛就不卖"
+    //   (服务端 24:00 按基础价强制清仓, 压着不卖纯亏)。档位只做日志标注。
+    section('卖最高价: 门槛不再拦卖, 只降档提示');
+    {
+        // 注入: 最高候选 = 358(高价), 而期望档位是 3(超高价)
+        T.setProbeSellTargetsImpl(async () => ({
+            ok: true,
+            rows: [{ gid: 1253397809, name: '哈哈', ok: true, basePrice: 200, holding: 158, effPrice: 358, quotaLeft: 8000, redirected: false }],
+            best: { gid: 1253397809, name: '哈哈', basePrice: 200, holding: 158, effPrice: 358, quotaLeft: 8000 },
+        }));
+        const r = await maple.runAuto({
+            claimSeed: false, plant: false, share: false, claimCommission: false,
+            sell: true, sellMinTier: 3, sellTargetGid: 0, publishCard: false, autoExchange: false,
+        }, null);
+        check('高价也照样卖(没有 sellSkipped)', r.sellSkipped === undefined, r);
+        check('sellTierNote 写明降档', String(r.sellTierNote || '').includes('降档卖'), r.sellTierNote);
+        check('目标 = 最高价那个摊', String(r.sellTarget || '').includes('358'), r.sellTarget);
+        T.setProbeSellTargetsImpl(null);
+    }
+
     finish();
 })().catch((e) => {
     console.error('测试异常:', (e && e.stack) || e);
