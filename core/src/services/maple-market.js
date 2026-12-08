@@ -1134,9 +1134,30 @@ async function runAuto(cfg = {}, breaker = null) {
                     }
                 } catch { /* 探测失败则走下面的比价/自摊兜底 */ }
             }
+            // ⭐ 2026-12-08 用户指出: 自己摊价更高时不该卖别人家(账号6 自己 389, 却跑去卖 315 的哈哈)。
+            //   自己摊也进比价 —— 自己最高就卖自己(App 允许, 不需要分享凭证, 也不会把 2% 提成送人)。
+            let ownEff = 0;
+            let ownState = null;
+            if (!targetGid) {
+                try {
+                    const st = await getState();
+                    if (st.ok && st.state) {
+                        ownState = st.state;
+                        ownEff = (toInt(st.state.basePrice) || 0) + (toInt(st.state.holding) || 0);
+                    }
+                } catch { /* 读不到自己摊就算了, 不影响卖别人家 */ }
+            }
             try {
                 const p = targetGid ? { best: null, rows: [], fixed: true } : await probeSellTargets();
-                if (p.best) {
+                if (!targetGid && ownEff > 0 && ownEff >= ((p.best && p.best.effPrice) || 0)) {
+                    // 自己摊就是最高价: 卖自己, 不折腾凭证
+                    targetGid = myGidNow;
+                    targetTier = priceTierOf(ownEff);
+                    targetNote = `→自己摊(现价${ownEff},${targetTier.tierName},自己家最高价)`;
+                    sellCtx.targetName = nameOfGid(myGidNow, myGidNow);
+                    sellCtx.stallBasePrice = toInt(ownState && ownState.basePrice) || 0;
+                    sellCtx.stallHolding = toInt(ownState && ownState.holding) || 0;
+                } else if (p.best) {
                     // 候选列表也带上档位, 页面/日志用
                     for (const row of p.rows) row.priceTier = priceTierOf(row.effPrice).tierName;
                     const bestTier = priceTierOf(p.best.effPrice);
