@@ -864,22 +864,40 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
     let quotaLeft = 0;
     let coin = 0;
 
-    // 跨摊卖的凭证字段位置: #3 是 2026-12-06 实证的(cmd92 请求侧 #2 实证通过, 卖出侧 #3 同构)。
-    // ⚠ 但蜜薯=0 时服务端先报 1034178「蜜薯不足」, 凭证校验在库存检查之后 —— cmd93 的
-    //   "#3 对不对"在没货时无法 A/B。所以第一次真卖出前, 万一凭证位置挪了,
-    //   同一轮里依次试 #4 / #5, 不把整轮卖薯废成 1034184。
-    let descField = 3;
-    const descFieldCandidates = (!selfStall && shareDesc && shareDesc.length) ? [3, 4, 5] : [0];
+    // ⭐ 2026-12-08 线上扫出来的 cmd93 跨摊卖布局(真卖成功过):
+    //   #193 = { #1 = 分享卡片消息 { #1 店主gid, #2 进摊凭证(50B = cmd98 #198#4#5) }, #2 = 数量 }
+    //   实测 acc2 → acc6 卖出 1 个 @296。
+    //   ❌ 同时实测被拒(1034184)的写法: #1 gid + #2 数量 + #3 凭证 / #3 放整个#4 / #3 只放 key 或 uuid /
+    //      #3 放 {#1 凭证} / #1 放平铺 {gid,凭证} —— 凭证必须是 **#1 里嵌套的子消息**。
+    //   ⚠ 蜜薯=0 时服务端先报 1034178「蜜薯不足」, 所以没货时永远试不出布局, 别被这个坑第二次骗。
+    const payloadBuilders = [];
+    if (!selfStall && shareDesc && shareDesc.length) {
+        payloadBuilders.push((cnt, fld) => Buffer.concat([
+            encodeBytesField(1, Buffer.concat([encodeVarintField(1, gid), encodeBytesField(2, shareDesc)])),
+            encodeVarintField(2, cnt),
+        ]));
+        // 兜底: 老平铺布局(凭证放 #3/#4/#5) —— 万一哪天服务端校验改回去
+        for (const fld of [3, 4, 5]) {
+            payloadBuilders.push((cnt, useFld) => Buffer.concat([
+                encodeVarintField(1, gid), encodeVarintField(2, cnt),
+                encodeBytesField(useFld || fld, shareDesc),
+            ]));
+        }
+    }
+    if (!payloadBuilders.length) {
+        payloadBuilders.push((cnt) => Buffer.concat([encodeVarintField(1, gid), encodeVarintField(2, cnt)]));
+    }
+    let layoutUsed = 'self';
 
     while (remaining > 0 && rounds < MAX_SELL_ROUNDS) {
         rounds += 1;
-        // #1 目标摊 gid, #2 数量, #3(兜底 #4/#5) 店主分享卡片凭证(跨摊卖必需, 卖自己摊不带)
         let r = null;
-        for (const fld of descFieldCandidates) {
-            const payloadParts = [encodeVarintField(1, gid), encodeVarintField(2, remaining)];
-            if (fld) payloadParts.push(encodeBytesField(fld, shareDesc));
-            r = await op(CMD_SELL, CMD_SELL + FIELD_OFFSET, Buffer.concat(payloadParts));
-            if (r.ok || r.errorCode !== 1034184) { if (fld) descField = fld; break; }
+        for (let i = 0; i < payloadBuilders.length; i += 1) {
+            r = await op(CMD_SELL, CMD_SELL + FIELD_OFFSET, payloadBuilders[i](remaining));
+            if (r.ok || r.errorCode !== 1034184) {
+                layoutUsed = selfStall ? 'self' : (i === 0 ? 'nested' : `flat#${i + 2}`);
+                break;
+            }
         }
         if (!r.ok) {
             // 1034178 蜜薯不足: 背包数与摊上存量读了旧值/服务端库存对不上时可能撞上,
@@ -887,8 +905,8 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
             // 1034184 分享链接已失效: 跨摊卖没带/带了过期凭证 → 让店主先发一次卡片
             if (r.errorCode === 1034184) {
                 return {
-                    ok: false, targetGid: gid, code: 1034184, descField,
-                    reason: `跨摊卖被拒(1034184 分享链接已失效): 需要目标摊位账号先发布分享卡片${shareDesc ? `(当前卡片已过期, 已试过凭证放在 #3/#4/#5)` : '(还没有卡片)'} — 可在该账号面板点「分享我的摊位」`,
+                    ok: false, targetGid: gid, code: 1034184, shareLayout: layoutUsed,
+                    reason: `跨摊卖被拒(1034184 分享链接已失效): 需要目标摊位账号先发布分享卡片${shareDesc ? '(当前卡片已过期: 嵌套卡片消息、平铺 #3/#4/#5 全试过了)' : '(还没有卡片)'} — 可在该账号面板点「分享我的摊位」`,
                 };
             }
             if (r.errorCode === 1034178 || /蜜薯不足/.test(r.reason || '')) {
@@ -937,6 +955,7 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
         targetGid: gid,
         targetName,
         selfStall,
+        shareLayout: layoutUsed,   // 'nested'(现行) / 'flat#3..' (兜底) / 'self'
         remaining,
         records,
         record: records[0] || null,
