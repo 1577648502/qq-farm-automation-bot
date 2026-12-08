@@ -603,6 +603,13 @@ function normalizeAccountConfig(input, fallback = accountFallbackConfig) {
         cfg.preferredSeedId = Math.max(0, Number.parseInt(src.preferredSeedId, 10) || 0);
     }
 
+    // 图鉴激活计划(2026-12-08) —— ⚠ 这个函数是**第二道白名单**: 它从 cloneAccountConfig(fallback)
+    //   起步再逐字段搬 src, 漏一行就等于"applyConfigSnapshot 写进去了, 存盘/读回时又变回默认值"。
+    //   当天线上症状: 设置里选"普通图鉴"保存成功、回显立刻变回"关闭"。
+    if (src.illustratedPlanMode !== undefined && src.illustratedPlanMode !== null) {
+        cfg.illustratedPlanMode = normalizeIllustratedPlanMode(src.illustratedPlanMode, cfg.illustratedPlanMode);
+    }
+
     // 牧场幼崽策略
     if (src.ranchCubStrategy !== undefined && src.ranchCubStrategy !== null) {
         cfg.ranchCubStrategy = normalizeRanchCubStrategy(src.ranchCubStrategy);

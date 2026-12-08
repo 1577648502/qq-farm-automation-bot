@@ -144,7 +144,21 @@ const frontMissing = [...saveKeys]
     .filter(k => k !== 'accountId' && !NO_UI_FIELDS.has(k) && !frontPayloadKeys.has(k))
     .sort();
 
+// ⑥ 第二道白名单: normalizeAccountConfig 从 cloneAccountConfig(fallback) 起步, 再**逐字段**搬 src。
+//   规格表里登记了、这里没搬 = applyConfigSnapshot 写进去了, 但每次读回都被重置成默认值。
+//   2026-12-08 线上: illustratedPlanMode 就是这样"保存成功、回显立刻变回关闭"。
+const normalizeMatch = storeSrc.match(/function normalizeAccountConfig\(input, fallback = accountFallbackConfig\) \{([\s\S]*?)\n\}/);
+const normalizeBody = normalizeMatch ? normalizeMatch[1] : '';
+const notCarried = normalizeBody
+    ? [...normalizerKeys].filter(k => !new RegExp(`src\\.${k}\\b`).test(normalizeBody)).sort()
+    : [];
+
 let bad = 0;
+if (notCarried.length) {
+    bad += notCarried.length;
+    console.error('✗ 规格表里有、normalizeAccountConfig 没搬(保存后读回会被重置成默认值):');
+    notCarried.forEach(k => console.error(`  - ${k}  → 在 store.js normalizeAccountConfig 里补一行 src.${k} 的搬运`));
+}
 if (frontMissing.length) {
     bad += frontMissing.length;
     console.error('✗ 后端可保存、但前端保存 payload 没带(改了不会生效):');
