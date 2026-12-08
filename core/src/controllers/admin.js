@@ -2522,6 +2522,7 @@ app.use('/api', (req, res, next) => {
                     mapleSell: mapleCfg.sell,
                     // ⭐ 2026-12-01: `|| 3` 会把显式设的 0(不限档位) 吞成 3 — nullish 判断
                     mapleSellMinTier: (mapleCfg.sellMinTier === undefined || mapleCfg.sellMinTier === null) ? 3 : (Number(mapleCfg.sellMinTier) || 0),
+                    mapleSellTargetGid: Number(mapleCfg.sellTargetGid) || 0,
                     mapleAutoExchange: !!mapleCfg.autoExchange,
                     mapleExchangeRules: mapleCfg.exchangeRules || [],
                     ui,
@@ -3631,6 +3632,11 @@ app.use('/api', (req, res, next) => {
     mapleRoute('post', '/api/activity/maple/sell', (id, body) => provider.sellMaplePotato(id, { count: Number(body.count) || 0, targetGid: Number(body.targetGid) || 0 }));
     mapleRoute('post', '/api/activity/maple/exchange', (id, body) => provider.exchangeMaple(id, { slot: Number(body.slot) || 0, count: Number(body.count) || 1 }));
     mapleRoute('post', '/api/activity/maple/run-auto', (id) => provider.runMapleAuto(id));
+    // ===== 跨号卖薯(2026-12-06): 分享我的摊位卡片 + 其他号卖到指定账号 =====
+    mapleRoute('post', '/api/activity/maple/share-card', (id) => provider.publishMapleShareCard(id));
+    mapleRoute('get', '/api/activity/maple/share-cards', (id) => provider.listMapleShareCards(id));
+    mapleRoute('post', '/api/activity/maple/sell-to', (id, body) => provider.sellMapleTo(id, { gid: Number(body.gid) || 0, count: Number(body.count) || 0 }));
+    mapleRoute('post', '/api/activity/maple/sell-target', (id, body) => provider.setMapleSellTarget(id, { gid: Number(body.gid) || Number(body.targetGid) || 0 }));
     // 调试探针: 探任意活动组的 Operate cmd(找兑换商品 itemId 等), POST {group, cmds?}
     app.post('/api/activity/maple/probe-group', async (req, res) => {
         const id = getAccId(req);

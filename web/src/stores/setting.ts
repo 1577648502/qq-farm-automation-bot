@@ -128,6 +128,7 @@ export interface SettingsState {
   mapleEnabled: boolean
   mapleSell: boolean
   mapleSellMinTier: number
+  mapleSellTargetGid: number   // 指定卖到哪个账号的摊位, 0=自动比价
   mapleAutoExchange: boolean
   mapleExchangeRules: Array<{ slot: number, count: number }>
   mugeEnabled: boolean
@@ -207,6 +208,7 @@ function createDefaultSettings(): SettingsState {
     mapleEnabled: true,
     mapleSell: true,
     mapleSellMinTier: 3,
+    mapleSellTargetGid: 0,
     mapleAutoExchange: false,
     mapleExchangeRules: [],
     mugeEnabled: true,
@@ -394,6 +396,7 @@ export const useSettingStore = defineStore('setting', () => {
       settings.value.mapleEnabled = d.mapleEnabled ?? true
       settings.value.mapleSell = d.mapleSell ?? true
       settings.value.mapleSellMinTier = Number(d.mapleSellMinTier) || 3 // 缺省=只卖超高价
+      settings.value.mapleSellTargetGid = Math.max(0, Number(d.mapleSellTargetGid) || 0)
       settings.value.mapleAutoExchange = !!d.mapleAutoExchange
       settings.value.mapleExchangeRules = Array.isArray(d.mapleExchangeRules) ? d.mapleExchangeRules : []
       settings.value.mugeEnabled = (d as any).mugeEnabled ?? true
@@ -499,6 +502,7 @@ export const useSettingStore = defineStore('setting', () => {
         mapleEnabled: newSettings.mapleEnabled,
         mapleSell: newSettings.mapleSell,
         mapleSellMinTier: Number(newSettings.mapleSellMinTier) || 3,
+        mapleSellTargetGid: Math.max(0, Number(newSettings.mapleSellTargetGid) || 0),
         mapleAutoExchange: newSettings.mapleAutoExchange,
         // 兑换规则 —— 2026-11-29 修复: 后端能存但 payload 没带, 改了不生效
         mapleExchangeRules: newSettings.mapleExchangeRules || [],

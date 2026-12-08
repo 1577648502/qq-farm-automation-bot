@@ -284,6 +284,7 @@ function createDataProvider(options) {
                 mapleEnabled: body.mapleEnabled,
                 mapleSell: body.mapleSell,
                 mapleSellMinTier: body.mapleSellMinTier,
+                mapleSellTargetGid: body.mapleSellTargetGid,
                 mapleAutoExchange: body.mapleAutoExchange,
                 mapleExchangeRules: body.mapleExchangeRules
             };
@@ -575,6 +576,17 @@ function createDataProvider(options) {
         sellMaplePotato: (accountRef, opts) => callWorkerApi(resolveAccountRefId(accountRef), 'sellMaplePotato', { count: 0, targetGid: 0, ...(opts || {}), source: 'manual' }),
         exchangeMaple: (accountRef, opts) => callWorkerApi(resolveAccountRefId(accountRef), 'exchangeMaple', opts || {}),
         runMapleAuto: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'runMapleAuto', {}),
+        // 跨号卖薯(2026-12-06): 发布我的摊位卡片 / 列出已发布卡片 / 卖到指定账号摊位
+        publishMapleShareCard: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'publishMapleShareCard', {}),
+        listMapleShareCards: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'listMapleShareCards', {}),
+        sellMapleTo: (accountRef, opts) => callWorkerApi(resolveAccountRefId(accountRef), 'sellMapleTo', { ...(opts || {}) }),
+        // 「其他号都卖给账号6」: 直接落盘配置(不经 worker), 下一轮 interval 生效
+        setMapleSellTarget: (accountRef, opts) => {
+            const accountId = resolveAccountRefId(accountRef);
+            const gid = Math.max(0, Number((opts || {}).gid || (opts || {}).targetGid) || 0);
+            store.applyConfigSnapshot({ mapleSellTargetGid: gid }, { accountId });
+            return { ok: true, accountId, sellTargetGid: gid };
+        },
         probeMapleStalls: (accountRef, opts) => callWorkerApi(resolveAccountRefId(accountRef), 'probeMapleStalls', opts || {}),
         probeMapleStall: (accountRef, opts) => callWorkerApi(resolveAccountRefId(accountRef), 'probeMapleStall', opts || {}),
         // ⚠ 临时调试(2026-12-01): 透传任意 RPC, 排查完删掉

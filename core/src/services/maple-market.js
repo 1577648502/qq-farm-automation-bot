@@ -305,13 +305,110 @@ function learnSlotGoods(slot, itemId, count) {
     }
 }
 
+// ===== 摊位分享卡片(2026-12-06 实测解锁跨号卖薯) =====
+// 11-27 起 cmd92/93 加了「凭店主分享卡片」校验(1034184), 当时以为伪造不了。
+// 2026-12-06 实测: 店主的卡片来自 cmd98 的 #4 子消息, 其中 **#5 = 进摊凭证**:
+//   #1 活动组(2026111708) #2 店主 gid #3 uuid 字符串(36B)
+// 买家把它塞进请求里就能跨摊:
+//   cmd92  #192 { #1 店主gid, #2 凭证 }
+//   cmd93  #193 { #1 店主gid, #2 数量, #3 凭证 }
+// 实测(账号1 → 账号6 gid 1226530474): 不带 → 1034184; 带 → cmd92 返回店主摊位(#192#1#4#1=1226530474),
+//   cmd93 通过(本号 0 蜜薯, 回 1034178 蜜薯不足 = 请求已被受理)。卡片放错字段(3/4/5/单发 key)仍 1034184。
+// 凭证有效期未知 → 落盘时带 at, 过期仍可试(失败按 1034184 处理并提示店主重新分享)。
+const SHARE_CARD_TTL_MS = 2 * 60 * 60 * 1000;   // 新鲜度窗口(仅用于展示/排序, 不硬拦)
+
+function encodeBytesField(field, buf) {
+    return Buffer.concat([encodeVarint((field << 3) | 2), encodeVarint(buf.length), buf]);
+}
+
+function shareCardDir() {
+    return getDataFile('maple-share-cards');
+}
+function shareCardFile(gid) {
+    return getDataFile(path.join('maple-share-cards', `${toNum(gid)}.json`));
+}
+
+/** 读自己摊位卡片(cmd98 #4): 返回 {gid, descHex, descLen, shareKey, shareUuid} ; descHex = 进摊凭证 */
+async function getOwnShareCard() {
+    const r = await op(CMD_TODAY_INFO, CMD_TODAY_INFO + FIELD_OFFSET, Buffer.alloc(0));
+    if (!r.ok) return { ok: false, reason: `查今日信息失败 ${r.reason}` };
+    const f = parseTop(Buffer.from(r.resultHex, 'hex'));
+    const card = findField(f, 4);
+    if (!card || card.w !== 2) return { ok: false, reason: '今日信息里没有分享卡片(#198#4)' };
+    const cw = parseTop(card.v);
+    const gid = toInt((findField(cw, 1) || {}).v) || 0;
+    const keyBuf = (findField(cw, 2) || {}).v;
+    const uuidBuf = (findField(cw, 3) || {}).v;
+    const desc = findField(cw, 5);
+    if (!desc || desc.w !== 2) return { ok: false, gid, reason: '分享卡片缺进摊凭证(#198#4#5)' };
+    return {
+        ok: true,
+        gid,
+        descHex: desc.v.toString('hex'),
+        descLen: desc.v.length,
+        shareKey: keyBuf && Buffer.isBuffer(keyBuf) ? keyBuf.toString('utf8') : '',
+        shareUuid: uuidBuf && Buffer.isBuffer(uuidBuf) ? uuidBuf.toString('utf8') : '',
+    };
+}
+
+/** 发布自己的摊位卡片到 data/maple-share-cards/<gid>.json (别的号卖薯时读它) */
+async function publishShareCard() {
+    const card = await getOwnShareCard();
+    if (!card.ok) return card;
+    const name = (getUserState() && (getUserState().nick || getUserState().name)) || '';
+    const payload = { gid: card.gid, name, descHex: card.descHex, descLen: card.descLen, at: Date.now() };
+    try {
+        fs.mkdirSync(shareCardDir(), { recursive: true });
+        writeJsonFileAtomic(shareCardFile(card.gid), payload);
+    } catch (e) {
+        return { ok: false, gid: card.gid, reason: `卡片落盘失败: ${e.message}` };
+    }
+    log('活动', `以薯换福: 已发布我的摊位卡片(gid=${card.gid}, 凭证 ${card.descLen}B) → 其他号可卖到我这`, {
+        module: 'activity', event: '以薯换福', result: 'ok', trigger: 'share-card',
+    });
+    return { ok: true, ...payload };
+}
+
+/** 读某账号已发布的卡片(读不到/过期返回 null) */
+function readShareCard(gid) {
+    const g = toNum(gid);
+    if (!g) return null;
+    try {
+        const j = readJsonFile(shareCardFile(g), () => null);
+        if (!j || !j.descHex || String(j.gid) !== String(g)) return null;
+        return { ...j, ageMs: Date.now() - (toNum(j.at) || 0), fresh: Date.now() - (toNum(j.at) || 0) < SHARE_CARD_TTL_MS };
+    } catch { return null; }
+}
+
+/** 列出已发布的卡片(面板用) */
+function listShareCards() {
+    try {
+        const dir = shareCardDir();
+        if (!fs.existsSync(dir)) return [];
+        return fs.readdirSync(dir)
+            .filter((f) => /^\d+\.json$/.test(f))
+            .map((f) => {
+                const j = readShareCard(f.replace(/\.json$/, ''));
+                return j ? { gid: j.gid, name: j.name, at: j.at, ageMs: j.ageMs, fresh: j.fresh, descLen: (j.descHex || '').length / 2 } : null;
+            })
+            .filter(Boolean);
+    } catch { return []; }
+}
+
 // ===== 只读 =====
 
-/** 查状态(92): 传自己 gid = 查自己; **传好友 gid = 探测好友摊位价**(2026-11-25 假设, 待实测) */
-async function getState(gidOverride = 0) {
+/**
+ * 查状态(92): 传自己 gid = 查自己; 传好友 gid + 店主卡片凭证 = 探测好友摊位价。
+ * @param {number} [gidOverride]
+ * @param {Buffer|string} [shareDesc] 店主卡片凭证(#198#4#5), Buffer 或 hex
+ */
+async function getState(gidOverride = 0, shareDesc = null) {
     const gid = gidOverride ? toNum(gidOverride) : toNum(getUserState().gid);
     if (!gid) return { ok: false, reason: '未登录, 拿不到 gid' };
-    const r = await op(CMD_GET_STATE, CMD_GET_STATE + FIELD_OFFSET, encodeVarintField(1, gid));
+    let payload = encodeVarintField(1, gid);
+    const descBuf = shareDesc ? (Buffer.isBuffer(shareDesc) ? shareDesc : Buffer.from(String(shareDesc), 'hex')) : null;
+    if (descBuf && descBuf.length) payload = Buffer.concat([payload, encodeBytesField(2, descBuf)]);
+    const r = await op(CMD_GET_STATE, CMD_GET_STATE + FIELD_OFFSET, payload);
     if (!r.ok) return { ok: false, reason: `查状态失败 ${r.reason}`, gid };
     const state = parseMainState(r.activity);
     const stall = parseStall(r.resultHex);
@@ -739,10 +836,17 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
     const want = toInt(count) > 0 ? Math.min(toInt(count), available) : available;
 
     const selfStall = gid === myGid;
+    // 卖到别人摊: 必须带店主的分享卡片凭证(1034184「分享链接已失效」= 没带/凭证过期)。
+    // 凭证优先用调用方给的, 否则读店主发布在 data/maple-share-cards/<gid>.json 的卡片。
+    let shareDesc = ctx.shareDesc ? (Buffer.isBuffer(ctx.shareDesc) ? ctx.shareDesc : Buffer.from(String(ctx.shareDesc), 'hex')) : null;
+    if (!selfStall && (!shareDesc || !shareDesc.length)) {
+        const card = readShareCard(gid);
+        if (card && card.descHex) shareDesc = Buffer.from(card.descHex, 'hex');
+    }
     // 卖到别人摊且调用方没带摊位快照(手动卖): 补一次探测, 记录里才有基础价/存量和摊主昵称
     if (!selfStall && ctx.stallBasePrice == null) {
         try {
-            const fs2 = await getFriendStall(gid);
+            const fs2 = await getFriendStall(gid, shareDesc);
             if (fs2.ok && fs2.stall && !fs2.redirected) {
                 ctx.stallBasePrice = ctx.stallBasePrice != null ? ctx.stallBasePrice : fs2.stall.price;
                 ctx.stallHolding = ctx.stallHolding != null ? ctx.stallHolding : fs2.stall.holding;
@@ -762,11 +866,21 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
 
     while (remaining > 0 && rounds < MAX_SELL_ROUNDS) {
         rounds += 1;
-        const payloadBytes = Buffer.concat([encodeVarintField(1, gid), encodeVarintField(2, remaining)]);
+        // #1 目标摊 gid, #2 数量, #3 店主分享卡片凭证(跨摊卖必需, 卖自己摊不带)
+        const payloadParts = [encodeVarintField(1, gid), encodeVarintField(2, remaining)];
+        if (!selfStall && shareDesc && shareDesc.length) payloadParts.push(encodeBytesField(3, shareDesc));
+        const payloadBytes = Buffer.concat(payloadParts);
         const r = await op(CMD_SELL, CMD_SELL + FIELD_OFFSET, payloadBytes);
         if (!r.ok) {
             // 1034178 蜜薯不足: 背包数与摊上存量读了旧值/服务端库存对不上时可能撞上,
             // 不是持续性故障 —— 按「这批没得卖」收尾, 已卖掉的部分照常入账。
+            // 1034184 分享链接已失效: 跨摊卖没带/带了过期凭证 → 让店主先发一次卡片
+            if (r.errorCode === 1034184) {
+                return {
+                    ok: false, targetGid: gid, code: 1034184,
+                    reason: `跨摊卖被拒(1034184 分享链接已失效): 需要目标摊位账号先发布分享卡片${shareDesc ? '(当前卡片已过期)' : '(还没有卡片)'} — 可在该账号面板点「分享我的摊位」`,
+                };
+            }
             if (r.errorCode === 1034178 || /蜜薯不足/.test(r.reason || '')) {
                 if (soldTotal > 0) break;
                 return { ok: true, skipped: true, reason: '蜜薯不足(1034178), 无库存可卖', targetGid: gid };
@@ -841,6 +955,24 @@ async function exchange(slot, count = 1) {
     return { ok: true, spend, got, coin, boughtToday, boughtTotal };
 }
 
+/**
+ * 卖蜜薯到指定账号的摊位(手动/跨号用): 自动读它的分享卡片过 1034184 校验。
+ * @param {number} gid 目标摊位账号 gid (0=自己摊)
+ * @param {number} [count] 0=全部
+ */
+async function sellToGid(gid, count = 0, ctx = {}) {
+    const target = toNum(gid);
+    if (!target) return { ok: false, reason: '目标 gid 无效' };
+    const card = readShareCard(target);
+    const r = await sellPotato(count, target, {
+        ...ctx,
+        source: ctx.source || 'manual',
+        shareDesc: card && card.descHex ? Buffer.from(card.descHex, 'hex') : null,
+        targetName: ctx.targetName || (card && card.name) || '',
+    });
+    return { ...r, cardUsed: !!(card && card.descHex), cardFresh: !!(card && card.fresh) };
+}
+
 // ===== 组合: 总览(页面) + 自动流程(interval) =====
 
 /** 总览: 主状态 + 摊位 + 兑换列表 */
@@ -883,6 +1015,9 @@ async function getOverview() {
         sellSummary: listSellRecords({ limit: 1 }).summary,
         // 每日分享状态(落盘): {day, ok, attempts, shareCount, basePriceBefore/After}
         shareState: { ...loadShareState(), todayDone: hasSharedToday() },
+        // 跨号卖薯: 已发布的摊位卡片(data/maple-share-cards) + 我的 gid
+        shareCards: listShareCards(),
+        myGid: toNum(getUserState().gid),
     };
 }
 
@@ -929,6 +1064,13 @@ async function runAuto(cfg = {}, breaker = null) {
                 if (r.ok) out.shareCrit = r.crit || 0;
             } catch { /* 分享失败不挡卖 */ }
         }
+        // 发布自己的摊位卡片(2026-12-06): 别的号卖到我这需要它(1034184 凭证)。1 次请求。
+        if (cfg.publishCard !== false) {
+            try {
+                const c = await publishShareCard();
+                if (c.ok) out.shareCard = { gid: c.gid, descLen: c.descLen };
+            } catch { /* 发卡片失败不挡卖 */ }
+        }
         if (cfg.sell !== false) {
             // 找最高价的卖(2026-11-25): 探测自己几个号的摊位, 谁价高卖谁;
             // 没有比价结果(全离线/额度0)兜底卖自己摊。
@@ -941,8 +1083,30 @@ async function runAuto(cfg = {}, breaker = null) {
             let targetNote = '';
             let targetTier = null;
             const sellCtx = { source: 'auto' };
+            // ⭐ 2026-12-06 用户指定「其他号都卖给账号6」: cfg.sellTargetGid 直接锁定目标摊,
+            //   不再比价、不受档位门槛限制(指定目标就是要卖给它), 用它的分享卡片过 1034184 校验。
+            const fixedGid = toInt(cfg.sellTargetGid) || 0;
+            const myGidNow = toNum(getUserState().gid);
+            if (fixedGid && fixedGid !== myGidNow) {
+                try {
+                    const card = readShareCard(fixedGid);
+                    const fs2 = await getFriendStall(fixedGid, card ? Buffer.from(card.descHex, 'hex') : null);
+                    if (fs2.ok && !fs2.redirected) {
+                        const eff = (fs2.stall.price || 0) + (fs2.stall.holding || 0);
+                        targetGid = fixedGid;
+                        targetTier = priceTierOf(eff);
+                        targetNote = `→${fs2.stall.ownerName || fs2.name || fixedGid}(现价${eff}=${fs2.stall.price}基础+${fs2.stall.holding}存量,${targetTier.tierName},指定目标)`;
+                        sellCtx.targetName = fs2.stall.ownerName || nameOfGid(fixedGid, myGidNow);
+                        sellCtx.stallBasePrice = fs2.stall.price || 0;
+                        sellCtx.stallHolding = fs2.stall.holding || 0;
+                        if (card && card.descHex) sellCtx.shareDesc = Buffer.from(card.descHex, 'hex');
+                    } else {
+                        out.sellTargetNote = `指定目标 ${fixedGid} 不可达: ${fs2.reason || '探测失败'}`;
+                    }
+                } catch { /* 探测失败则走下面的比价/自摊兜底 */ }
+            }
             try {
-                const p = await probeSellTargets();
+                const p = targetGid ? { best: null, rows: [], fixed: true } : await probeSellTargets();
                 if (p.best) {
                     // 候选列表也带上档位, 页面/日志用
                     for (const row of p.rows) row.priceTier = priceTierOf(row.effPrice).tierName;
@@ -962,7 +1126,7 @@ async function runAuto(cfg = {}, breaker = null) {
                     sellCtx.targetName = p.best.name;
                     sellCtx.stallBasePrice = p.best.basePrice;
                     sellCtx.stallHolding = p.best.holding;
-                } else {
+                } else if (!targetGid) {
                     // ⭐ 2026-12-01: 好友摊探测全挂(best=null)。11-27 深夜官方给 cmd92/93 加了
                     //   「凭店主分享卡片」校验(code=1034184 分享链接已失效)，bot 之间 20 条跨号
                     //   探测全被拦 —— 旧日志语义「没有可卖的候选(全离线/额度0)」已不再成立，
@@ -1055,7 +1219,9 @@ async function probeSellTargetsReal() {
     const rows = [];
     for (const t of SELL_TARGET_GIDS) {
         if (t.gid === myGid) continue; // 自己摊做兜底, 不参与比价
-        const r = await getFriendStall(t.gid);
+        // 2026-12-06: 带店主的分享卡片凭证(1034184 校验); 没卡片的目标照探(会回 1034184)
+        const card = readShareCard(t.gid);
+        const r = await getFriendStall(t.gid, card ? Buffer.from(card.descHex, 'hex') : null);
         const base = r.ok ? ((r.stall && r.stall.price) || 0) : 0;
         const hold = r.ok ? ((r.stall && r.stall.holding) || 0) : 0;
         rows.push({
@@ -1067,6 +1233,8 @@ async function probeSellTargetsReal() {
             effPrice: base + hold,
             quotaLeft: r.ok ? ((r.stall && r.stall.quotaLeft) || 0) : 0,
             redirected: !!r.redirected,
+            hasCard: !!card,
+            cardFresh: !!(card && card.fresh),
             reason: r.ok ? '' : (r.reason || ''),
         });
     }
@@ -1080,11 +1248,16 @@ async function probeSellTargetsReal() {
  * 假设: 请求 {#1: 好友gid} → #192 回好友的摊位(价格/持有/额度/owner回显)。
  * 失败可能性: 服务端强制按登录者处理(owner==自己) 或 errorCode 非零 → 按"不能查"处理。
  */
-async function getFriendStall(friendGid) {
+async function getFriendStall(friendGid, shareDesc = null) {
     const fg = toNum(friendGid);
     if (!fg) return { ok: false, reason: '好友 gid 无效' };
-    const r = await getState(fg);
-    if (!r.ok) return { ok: false, gid: fg, reason: r.reason };
+    let desc = shareDesc;
+    if (!desc) {
+        const card = readShareCard(fg);
+        if (card && card.descHex) desc = Buffer.from(card.descHex, 'hex');
+    }
+    const r = await getState(fg, desc);
+    if (!r.ok) return { ok: false, gid: fg, reason: r.reason, code: r.errorCode || 0 };
     // #130 是请求 gid 对应的玩家状态(含摊位); owner 回显用于判断服务端是否照查
     return {
         ok: true,
@@ -1234,6 +1407,11 @@ module.exports = {
     claimSeeds,
     claimCommission,
     sellPotato,
+    sellToGid,
+    getOwnShareCard,
+    publishShareCard,
+    readShareCard,
+    listShareCards,
     exchange,
     getOverview,
     runAuto,

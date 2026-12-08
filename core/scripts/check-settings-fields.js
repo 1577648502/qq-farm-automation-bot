@@ -104,6 +104,7 @@ const EXPLICIT_HANDLED = new Set([
     'milkTeaStoreName', 'milkTeaEmployerGid', 'milkTeaHireGids',
     // 以薯换福(2026-11-29 修复保存链路后走显式分支)
     'mapleEnabled', 'mapleSell', 'mapleSellMinTier', 'mapleAutoExchange', 'mapleExchangeRules',
+    'mapleSellTargetGid',   // 2026-12-06 跨号卖薯目标(其他号全卖给账号6)
     'intervals', 'friendQuietHours', 'ui', 'automation',
     // 已下线功能: applyConfigSnapshot 里显式强制关闭, 不接受保存值
     'milkTeaAutoTask',

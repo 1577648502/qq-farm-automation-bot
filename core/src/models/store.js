@@ -361,6 +361,7 @@ const DEFAULT_ACCOUNT_CONFIG = {
     mapleEnabled: true,               // 自动流程总开关(领种子 + 卖蜜薯)
     mapleSell: true,                  // 自动卖蜜薯到自己摊位(服务端算价, 24:00 清仓价 80金 不划算 → 应天卖光)
     mapleSellMinTier: 3,              // 价格档位门槛(2026-11-27 用户定默认**只卖超高价**): 0=不限(最高价就卖) / 2=高价 / 3=超高价
+    mapleSellTargetGid: 0,            // 2026-12-06 指定卖到某个账号的摊位(0=自动比价); 例: 其他号都卖给账号6 = 1226530474
     mapleAutoExchange: false,         // 自动兑换(福气币花出去)
     mapleExchangeRules: [],           // 兑换规则 [{slot, count}] (slot 来自兑换列表 1..10)
     // 背包种子优先顺序（seedId 数组）
@@ -786,6 +787,10 @@ function normalizeAccountConfig(input, fallback = accountFallbackConfig) {
         const t = Number(src.mapleSellMinTier) || 0;
         cfg.mapleSellMinTier = t === 3 ? 3 : t === 2 ? 2 : 0;
     }
+    if (src.mapleSellTargetGid !== undefined && src.mapleSellTargetGid !== null) {
+        // 0=自动比价; >0=固定卖到该 gid 的摊位(其他号都卖给账号6)
+        cfg.mapleSellTargetGid = Math.max(0, Number(src.mapleSellTargetGid) || 0);
+    }
     if (src.mapleAutoExchange !== undefined && src.mapleAutoExchange !== null) cfg.mapleAutoExchange = !!src.mapleAutoExchange;
     if (Array.isArray(src.mapleExchangeRules)) {
         cfg.mapleExchangeRules = src.mapleExchangeRules
@@ -1096,6 +1101,7 @@ function getConfigSnapshot(accountId) {
         refreshShopMaxRounds: Math.max(1, Math.min(3, Number(cfg.refreshShopMaxRounds) || 2)),
         mapleEnabled: cfg.mapleEnabled === undefined ? true : !!cfg.mapleEnabled,
         mapleSell: cfg.mapleSell === undefined ? true : !!cfg.mapleSell,
+        mapleSellTargetGid: Math.max(0, Number(cfg.mapleSellTargetGid) || 0),
         mapleSellMinTier: Number(cfg.mapleSellMinTier) || 0,
         mapleAutoExchange: !!cfg.mapleAutoExchange,
         mapleExchangeRules: [...(cfg.mapleExchangeRules || [])],
@@ -1295,6 +1301,9 @@ function applyConfigSnapshot(snapshot, options = {}) {
         // 档位门槛: 0/1=不限(1=普通不卖没意义, 归一成 0), 2=高价, 3=超高价
         const t = Number(cfg.mapleSellMinTier) || 0;
         next.mapleSellMinTier = t === 3 ? 3 : t === 2 ? 2 : 0;
+    }
+    if (cfg.mapleSellTargetGid !== undefined && cfg.mapleSellTargetGid !== null) {
+        next.mapleSellTargetGid = Math.max(0, Number(cfg.mapleSellTargetGid) || 0);
     }
     if (cfg.mapleAutoExchange !== undefined && cfg.mapleAutoExchange !== null) next.mapleAutoExchange = !!cfg.mapleAutoExchange;
     if (Array.isArray(cfg.mapleExchangeRules)) {
@@ -1922,6 +1931,7 @@ function getMapleConfig(accountId) {
         sell: cfg.mapleSell === undefined ? true : !!cfg.mapleSell,
         // ⭐ 2026-12-01: `|| 3` 会把显式设的 0(不限档位) 也吞成 3 —— 用 nullish 判断
         sellMinTier: Math.max(0, Math.min(3, cfg.mapleSellMinTier === undefined || cfg.mapleSellMinTier === null ? 3 : Number(cfg.mapleSellMinTier) || 0)),
+        sellTargetGid: Math.max(0, Number(cfg.mapleSellTargetGid) || 0),
         autoExchange: !!cfg.mapleAutoExchange,
         exchangeRules: [...(cfg.mapleExchangeRules || [])],
     };

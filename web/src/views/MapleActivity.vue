@@ -22,6 +22,10 @@ const error = ref('')
 const data = ref<any>(null)
 
 /** ===== 出售记录 ===== */
+/** ===== 跨号卖薯(2026-12-06): 发布我的摊位卡片 / 卖到指定账号 ===== */
+const targetGid = ref<string>('')
+const shareCards = computed<any[]>(() => data.value?.shareCards || [])
+
 const recordsLoading = ref(false)
 const records = ref<any[]>([])
 const recordSummary = ref<any>({})
@@ -234,6 +238,44 @@ function sellAll() {
 }
 const runAuto = () => doAction('/api/activity/maple/run-auto', {}, () => '已执行自动流程（领种子+卖薯）')
 
+/** 发布我的摊位卡片: 别的号卖到我摊需要这张卡片过 1034184 校验 */
+const publishCard = () => doAction('/api/activity/maple/share-card', {}, d =>
+  `已发布我的摊位卡片（gid=${d?.gid ?? '?'}，凭证 ${d?.descLen ?? 0}B）→ 其他号可以卖到我这`)
+
+/** 保存「自动卖薯目标」: 0=自动比价; >0=固定卖到该 gid(其他号都卖给账号6) */
+async function saveSellTarget() {
+  const id = currentAccountId.value
+  if (!id)
+    return
+  busy.value = true
+  try {
+    const gid = Number(targetGid.value) || 0
+    const res = await api.post('/api/activity/maple/sell-target', { gid }, { headers: { 'x-account-id': id } })
+    const d = res.data
+    if (!d?.ok)
+      throw new Error(d?.error || '保存失败')
+    toast.success(gid ? `自动卖薯目标已设为 ${gid}` : '已改为自动比价（不限目标）')
+  }
+  catch (e: any) {
+    toast.error(e?.response?.data?.error || e?.message || '保存失败')
+  }
+  finally {
+    busy.value = false
+  }
+}
+
+/** 立即把蜜薯卖到该 gid(自动带它的分享卡片) */
+function sellToTarget() {
+  const gid = Number(targetGid.value) || 0
+  if (!gid)
+    return toast.error('先填目标账号 gid')
+  return doAction('/api/activity/maple/sell-to', { gid, count: 0 }, (d) => {
+    if (d?.ok === false)
+      return d?.reason || '卖出失败'
+    return `已卖到 ${d?.targetName || gid}：×${d?.soldCount || 0}，+${d?.income || 0} 福气币${d?.cardUsed ? '（用了店主卡片）' : '（没找到店主卡片，可能回 1034184）'}`
+  })
+}
+
 async function exchangeSlot(s: any) {
   const count = exchangeCount(s)
   await doAction('/api/activity/maple/exchange', { slot: s.slot, count }, d =>
@@ -307,7 +349,53 @@ watch(currentAccountId, () => refresh())
           <div class="i-carbon-play" />
           跑一遍自动
         </button>
+        <button
+          type="button"
+          class="min-h-[40px] inline-flex items-center gap-1.5 border border-sky-500 rounded-lg bg-sky-600 px-3 py-2 text-sm text-white font-medium transition hover:bg-sky-700 disabled:opacity-50"
+          :disabled="busy || loading"
+          title="把本号摊位卡片(进摊凭证)发布到共享目录，其他号卖薯到本摊要用它"
+          @click="publishCard"
+        >
+          <div class="i-carbon-share-all" />
+          分享我的摊位
+        </button>
       </div>
+    </div>
+
+    <!-- 跨号卖薯: 其他号都卖给这台账号(2026-12-06) -->
+    <div class="mb-3 flex flex-wrap items-center gap-2 border border-sky-200 rounded-lg bg-sky-50 p-2 dark:border-sky-800 dark:bg-sky-900/20">
+      <span class="text-xs text-sky-700 dark:text-sky-300">卖薯目标账号 gid</span>
+      <input
+        v-model="targetGid"
+        type="text"
+        inputmode="numeric"
+        placeholder="例如 1226530474(账号6)"
+        class="min-h-[36px] w-56 border border-gray-300 rounded-lg bg-white px-2 text-sm dark:border-gray-600 dark:bg-gray-800"
+      >
+      <button
+        type="button"
+        class="min-h-[36px] inline-flex items-center gap-1 border border-sky-500 rounded-lg bg-white px-2 text-xs text-sky-700 font-medium disabled:opacity-50 dark:border-sky-600 dark:bg-gray-800 dark:text-sky-300"
+        :disabled="busy"
+        title="存进账号配置: 自动流程只卖给这个号(0=自动比价)"
+        @click="saveSellTarget"
+      >
+        存为自动目标
+      </button>
+      <button
+        type="button"
+        class="min-h-[36px] inline-flex items-center gap-1 border border-sky-500 rounded-lg bg-sky-600 px-2 text-xs text-white font-medium disabled:opacity-50"
+        :disabled="busy || loading"
+        title="立即把背包蜜薯卖到这个账号的摊位(自动带它的分享卡片)"
+        @click="sellToTarget"
+      >
+        立即卖给它
+      </button>
+      <span v-if="shareCards.length" class="text-xs text-gray-500 dark:text-gray-400">
+        已发布卡片：{{ shareCards.map(c => `${c.name || c.gid}(${c.gid})${c.fresh ? '' : '·已过期'}`).join('、') }}
+      </span>
+      <span v-else class="text-xs text-gray-400">
+        还没有任何账号发布过摊位卡片 → 目标号先点「分享我的摊位」
+      </span>
     </div>
 
     <div v-if="!currentAccountId" class="py-12 text-center text-sm text-gray-400">

@@ -593,6 +593,8 @@ async function runMaple(reason = 'interval') {
             plant: true,      // 刚领到种子就直种空地(红薯不进通用优先级)
             sell: cfg.sell,
             sellMinTier: cfg.sellMinTier,   // 价格档位门槛: 0=最高价就卖 / 2=高价 / 3=超高价
+            sellTargetGid: cfg.sellTargetGid, // 2026-12-06 指定卖到某个号(其他号都卖给账号6)
+            publishCard: true,              // 顺手发布自己的摊位卡片(别的号才能卖到我这)
             autoExchange: cfg.autoExchange,
             exchangeRules: cfg.exchangeRules,
         });
@@ -2286,6 +2288,19 @@ async function handleApiCall(msg) {
                 // args[0].source = auto/manual (出售记录里区分)
                 const mo = args[0] || {};
                 result = await mapleMarket.sellPotato(mo.count || 0, mo.targetGid || 0, { source: mo.source || 'manual' });
+                break;
+            }
+            case 'publishMapleShareCard':
+                // 发布我的摊位卡片(跨号卖薯凭证): cmd98 #198#4#5 落盘到 data/maple-share-cards/<gid>.json
+                result = await mapleMarket.publishShareCard();
+                break;
+            case 'listMapleShareCards':
+                result = { ok: true, cards: mapleMarket.listShareCards() };
+                break;
+            case 'sellMapleTo': {
+                // 卖到指定账号摊位(自动带它的分享卡片)
+                const so = args[0] || {};
+                result = await mapleMarket.sellToGid(so.gid || so.targetGid || 0, so.count || 0);
                 break;
             }
             case 'exchangeMaple': {

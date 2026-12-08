@@ -43,11 +43,25 @@ const rs = require(`${SB}/src/services/refresh-shop`);
 const proto = require(`${SB}/src/utils/proto`);
 const { types } = proto;
 
+// ⚠ 别再用固定时间戳: 抓包值 1796572800(2026-12-07 00:00 CST) 过期后 computeWeekDone 判成"新一周",
+//   整套 week_done 断言会集体挂(2026-12-08 实测 65/71)。这里取「未来 7 天」保证永远在重置窗口内。
+const NEXT_RESET = Math.floor(Date.now() / 1000) + 7 * 86400;
+
+function varintHex(v) {
+    let n = BigInt(v); const out = [];
+    do { let b = Number(n & 0x7Fn); n >>= 7n; if (n > 0n) b |= 0x80; out.push(b); } while (n > 0n);
+    return Buffer.from(out).toString('hex');
+}
+
 // ============ 抓包金标准 ============
 // RefreshShopInfo 回包(第 1 轮, 4 格): 香彩雀×4 / 山丹丹×4 / 月见草×8 / 卡特兰×8, 全金币
-const HEX_INFO_R1 = '08011211080110aea401180420e90728c0b80238041211080210d39f01180420e90728c0b8023804'
+const INFO_R1_HEAD = '08011211080110aea401180420e90728c0b80238041211080210d39f01180420e90728c0b8023804'
     + '1211080310b0cb01180820e90728a09c0138081211080410d89d01180820e90728a09c013808'
-    + '1a04080118011a0b08021801220508ec07101e220620808dd6d806280130924e';
+    + '1a04080118011a0b08021801220508ec07101e';
+// 抓包尾巴 220620808dd6d806 = #4{#4 next_reset_time=1796572800(2026-12-07)}。
+// 写死会在重置后把整套 week_done 断言拖挂(2026-12-08 实测), 改成动态算「未来 7 天」。
+const R1_RESET_BODY = '20' + varintHex(NEXT_RESET);              // #4 next_reset_time
+const HEX_INFO_R1 = INFO_R1_HEAD + '22' + varintHex(R1_RESET_BODY.length / 2) + R1_RESET_BODY + '280130924e';
 // RefreshShopBuy 回包(买格1): 到手 21038×4, 花费 金币 160000
 const HEX_BUY_R1S1 = '0a0f080110aea40120e90728c0b8023804121708aea4011004188092b8c398feffffff0130d2e6043801'
     + '1a0708e9071080e209220620808dd6d806';
@@ -59,7 +73,8 @@ function buyReply(itemId, count, costId, cost) {
     })).finish();
 }
 
-function infoReply(round, goods, options, nextReset = 1796572800, adUnit = 10002, usedRefresh = 0) {
+
+function infoReply(round, goods, options, nextReset = NEXT_RESET, adUnit = 10002, usedRefresh = 0) {
     return types.RefreshShopInfoReply.encode(types.RefreshShopInfoReply.create({
         round,
         goods_list: goods,
@@ -138,9 +153,9 @@ const buyHexes = () => calls.filter((c) => c.method === 'RefreshShopBuy').map((c
         check('刷新方式: 广告 1 次 + 钻石 30', info.options.length === 2
             && info.options[0].kind === 1 && info.options[0].limitCount === 1
             && info.options[1].kind === 2 && info.options[1].costCount === 30, info.options);
-        check('下次重置 = 1796572800(周一)', info.nextResetAt === 1796572800, info.nextResetAt);
+        check('下次重置 = 桩里的 nextReset', info.nextResetAt === NEXT_RESET, { got: info.nextResetAt, want: NEXT_RESET });
         check('广告位 10002', info.adUnitId === 10002, info.adUnitId);
-        check('周键 = 2026-12-07', rs.weekKeyOf(info.nextResetAt) === '2026-12-07', rs.weekKeyOf(info.nextResetAt));
+        check('周键 = 重置日期', rs.weekKeyOf(info.nextResetAt) === rs.weekKeyOf(NEXT_RESET), rs.weekKeyOf(info.nextResetAt));
         check('查询请求就是 08 08', calls[0].body.toString('hex') === '0808', calls[0].body.toString('hex'));
     }
 
@@ -399,7 +414,7 @@ const buyHexes = () => calls.filter((c) => c.method === 'RefreshShopBuy').map((c
         calls.length = 0;
         handler = (service, method) => {
             if (method === 'RefreshShopInfo') {
-                return { body: infoReply(2, [{ slot: 1, item_id: 20108, remain: 12, count: 12, price_id: GOLD, price: 20000 }], OPT_AD_FRESH, 1796572800, 10002, 1) };
+                return { body: infoReply(2, [{ slot: 1, item_id: 20108, remain: 12, count: 12, price_id: GOLD, price: 20000 }], OPT_AD_FRESH, NEXT_RESET, 10002, 1) };
             }
             return { body: buyReply(20108, 12, GOLD, 20000) };
         };
@@ -419,7 +434,7 @@ const buyHexes = () => calls.filter((c) => c.method === 'RefreshShopBuy').map((c
                 const reported = calls.some((c) => c.method === 'ReportAd');
                 return {
                     body: infoReply(1, [{ slot: 1, item_id: 21134, remain: 6, count: 6, price_id: GOLD, price: 40000 }],
-                        OPT_AD_FRESH, 1796572800, 10002, reported ? 1 : 0),
+                        OPT_AD_FRESH, NEXT_RESET, 10002, reported ? 1 : 0),
                 };
             }
             if (method === 'RefreshShopBuy') {
