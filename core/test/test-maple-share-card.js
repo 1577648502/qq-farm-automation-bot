@@ -4,15 +4,15 @@
  * 背景: 11-27 起 cmd92/93 加「凭店主分享卡片」校验(1034184), 当时判定伪造不了 → 兜底卖自己摊。
  *   2026-12-06 复测找到凭证来源: 店主 cmd98 回包 #198#4 的子消息:
  *     #4 = { #1 店主 gid, #2 32B 分享 key, #3 28B uuid, #4 =2, #5 进摊凭证(50B) }
- *   买家把 #4#5 塞进请求就过校验(线上实测 账号1 → 账号6):
+ *   买家把 #4#5 塞进请求就过校验(11:01 官方客户端抓包定版):
  *     cmd92  #192 { #1 店主gid, #2 凭证 }
  *     cmd93  #193 { #1 店主gid, #2 数量, #3 凭证 }
- *   放错字段(3/4/5、只发 key/uuid)全部仍 1034184。
+ *   (12-08 早上那轮 sweep 报的"必须嵌套进 #1"是没货时被 1034178 骗了; 现在平铺 #3 优先, 嵌套留作兜底。)
  *
  * 锁住不变量:
  *   1) publishShareCard: cmd98 #198#4#5 → data/maple-share-cards/<gid>.json, 可被 readShareCard 读回
  *   2) getFriendStall(gid) 无卡片 → 透传 1034184; 有卡片 → cmd92 payload 带 #2=凭证
- *   3) sellToGid: cmd93 payload 带 #3=凭证; 1034184 时给出"让店主先分享"的可读原因
+ *   3) sellToGid: cmd93 payload 平铺 #3=凭证(shareLayout=flat#3); 1034184 时给出"让店主先分享"的可读原因
  */
 const { setupSandbox, isolateDataDir, createChecker } = require('./harness');
 
@@ -158,7 +158,7 @@ const maple = require(`${SB}/src/services/maple-market`);
         check('payload 里含凭证字节', hex.includes(DESC.toString('hex')), hex.slice(-80));
     }
 
-    section('4. sellToGid: cmd93 #1=嵌套卡片消息, #2=数量, 卖成功入账');
+    section('4. sellToGid: cmd93 #1=店主gid, #2=数量, #3=凭证(官方客户端 11:01 抓包布局), 卖成功入账');
     {
         const calls = [];
         behavior = {
@@ -175,15 +175,13 @@ const maple = require(`${SB}/src/services/maple-market`);
         check('收入 790', r.income === 790, r.income);
         check('用了卡片', r.cardUsed === true, r);
         const sell = calls.filter(c => c.cmd === 93).pop();
-        // ⭐ 2026-12-08 线上实证布局: #193 = { #1 = {#1 店主gid, #2 凭证}, #2 数量 }
+        // ⭐ 2026-12-08 11:01 官方客户端抓包实证布局: #193 = { #1 店主gid(varint), #2 数量, #3 凭证(50B) }
+        //   原始帧: 08 b1aad5d504 | 10 1e | 1a 32 08dc8590c607...
         const pf = sell ? parseFields(sell.payload) : [];
-        const p1 = pf.find(x => x.fld === 1);
-        const p1in = p1 && p1.bytes ? parseFields(p1.bytes) : [];
-        check('cmd93 #1 是嵌套卡片消息', !!p1 && p1.w === 2 && p1in.length > 0, pf.map(x => `#${x.fld}/${x.w}`).join(' '));
-        check('嵌套 #1.#1 = 店主 gid', !!p1in.find(x => x.fld === 1 && x.v === OWNER_GID), p1in.map(x => `#${x.fld}`).join(' '));
-        check('嵌套 #1.#2 = 凭证', !!p1in.find(x => x.fld === 2 && x.bytes && x.bytes.equals(DESC)));
+        check('cmd93 #1 = 店主 gid(变长)', !!pf.find(x => x.fld === 1 && x.w === 0 && x.v === OWNER_GID), pf.map(x => `#${x.fld}/${x.w}`).join(' '));
         check('cmd93 #2 = 数量 5', !!pf.find(x => x.fld === 2 && x.v === 5), pf.map(x => `#${x.fld}=${x.v === undefined ? 'bytes' : x.v}`).join(' '));
-        check('shareLayout=nested', r.shareLayout === 'nested', r.shareLayout);
+        check('cmd93 #3 = 凭证', !!pf.find(x => x.fld === 3 && x.bytes && x.bytes.equals(DESC)));
+        check('shareLayout=flat#3', r.shareLayout === 'flat#3', r.shareLayout);
     }
 
     section('5. 凭证过期(服务端 1034184) → 可读失败原因');
@@ -209,9 +207,9 @@ const maple = require(`${SB}/src/services/maple-market`);
         check('自摊 payload 不含凭证字段', !!seen && !seen.includes(varint((3 << 3) | 2)), seen && seen.toString('hex'));
     }
 
-    section('7. 布局兜底: 嵌套被拒 → 平铺 #3 → #4 卖成功');
+    section('7. 布局兜底: 平铺#3 被拒 → 平铺#4 卖成功');
     {
-        // 线上现状: 蜜薯=0 时 cmd93 先报 1034178, 凭证校验在其后 → "#3 对不对"没法 A/B。
+        // 线上现状: 蜜薯=0 时 cmd93 先报 1034178, 凭证校验在其后 → 布局没法 A/B。
         // 这里模拟服务端把凭证挪到 #4 的版本, 确认 sellPotato 会自己换位置而不是整轮报废。
         const tries = [];
         const keyOf = (fld) => Buffer.from([(fld << 3) | 2]).toString('hex');
@@ -220,7 +218,7 @@ const maple = require(`${SB}/src/services/maple-market`);
             93: (payload) => {
                 const hex = payload.toString('hex');
                 const fld = [3, 4, 5].find((n) => hex.includes(keyOf(n) + varint(DESC.length).toString('hex') + DESC.toString('hex')));
-                tries.push(fld || 0);   // 0 = 嵌套布局(线上现行)
+                tries.push(fld || 0);   // 0 = 嵌套布局(兜底写法)
                 // 注意: stub 只把"返回字符串"当业务错误; 直接 throw 会丢 code
                 if (fld !== 4) return 'gamepb.activitypb.ActivityService.Operate 错误: code=1034184 分享链接已失效，请重新联系店主分享';
                 return reply(93, Buffer.concat([f(1, 4), f(2, 158), f(3, 632), f(4, 7991), f(5, 6422)]));
@@ -229,7 +227,7 @@ const maple = require(`${SB}/src/services/maple-market`);
         const r = await maple.sellToGid(OWNER_GID, 4);
         check('换了字段后卖成功', r.ok === true, r);
         check('卖了 4 个', r.soldCount === 4, r.soldCount);
-        check('依次试过 嵌套 → 平铺#3 → 平铺#4', tries.join(',') === '0,3,4', tries);
+        check('依次试过 平铺#3 → 平铺#4', tries.join(',') === '3,4', tries);
         check('shareLayout=flat#4', r.shareLayout === 'flat#4', r.shareLayout);
     }
 

@@ -740,12 +740,15 @@ function addSellRecord(entry = {}) {
         targetGid: toNum(entry.targetGid) || 0,
         targetName: '',
         selfStall: false,
-        // 目标摊当时的价(仅参考: 实测**不影响**结算单价)
-        stallBasePrice: entry.stallBasePrice == null ? null : toInt(entry.stallBasePrice),
-        stallHolding: entry.stallHolding == null ? null : toInt(entry.stallHolding),
-        // 结算单价的真实构成 —— 卖家自己摊的 基础价 + 摊上存量(2026-12-08 实测 5 个号全对得上)
+        // 结算单价的真实来源: **卖家自己摊**的 摊位价 + 摊上存量(2026-12-08 五条记录, 含 4 条跨摊单)
         sellerBasePrice: entry.sellerBasePrice == null ? null : toInt(entry.sellerBasePrice),
         sellerStallHolding: entry.sellerStallHolding == null ? null : toInt(entry.sellerStallHolding),
+        // 卖到的那家摊当时的构成 —— 只记录去向, 不参与计价
+        stallBasePrice: entry.stallBasePrice == null ? null : toInt(entry.stallBasePrice),
+        stallHolding: entry.stallHolding == null ? null : toInt(entry.stallHolding),
+        priceBasis: 'ownStall',
+        // 跨摊卖用到的 cmd93 布局: flat#3 官方现役 / nested / flat#4 / flat#5 / self
+        shareLayout: entry.shareLayout || '',
         quotaLeft: toInt(entry.quotaLeft) || 0,
         coinAfter: toInt(entry.coin) || 0,
         source: entry.source === 'auto' ? 'auto' : 'manual',
@@ -868,30 +871,47 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
     let quotaLeft = 0;
     let coin = 0;
 
-    // ⭐ 2026-12-08 线上扫出来的 cmd93 跨摊卖布局(真卖成功过):
-    //   #193 = { #1 = 分享卡片消息 { #1 店主gid, #2 进摊凭证(50B = cmd98 #198#4#5) }, #2 = 数量 }
-    //   实测 acc2 → acc6 卖出 1 个 @296。
-    //   ❌ 同时实测被拒(1034184)的写法: #1 gid + #2 数量 + #3 凭证 / #3 放整个#4 / #3 只放 key 或 uuid /
-    //      #3 放 {#1 凭证} / #1 放平铺 {gid,凭证} —— 凭证必须是 **#1 里嵌套的子消息**。
-    //   ⚠ 蜜薯=0 时服务端先报 1034178「蜜薯不足」, 所以没货时永远试不出布局, 别被这个坑第二次骗。
+    // ⭐ 2026-12-08 11:01 官方客户端抓包(「蜜薯卖好友」)实证 cmd93 跨摊卖布局:
+    //   #193 = { #1 = 店主 gid(变长), #2 = 数量, #3 = 进摊凭证(50B = cmd98 #198#4#5) }
+    //   原始帧: 08 b1aad5d504 | 10 1e | 1a 32 08dc8590c607...  → #1 gid 1253397809, #2 数量 30, #3 凭证
+    //   回包 #193 = { #1 实卖数, #2 单价, #3 收入, #4 剩余额度, #5 福币 } → 30 / 315 / 9450 / 7970 / 65036
+    //   ⭐ 定价来源: **卖家自己摊的(#192#1 价 + #192#2 摊上存量)**, 跟卖到谁家无关。
+    //      5 条线上记录全对得上(跨摊单是关键反证):
+    //        南桉 自己 196+99=295 → 卖给蔡徐坤(389) 结算 295
+    //        哈哈 自己 117+198=315 → 卖给蔡徐坤(389) 结算 315
+    //        蔡徐坤 自己 158+231=389 → 卖给哈哈(315) 结算 389  ← 目标更便宜也照自己的价给钱
+    //        润出去 自己 131+165=296 → 卖给蔡徐坤(389) 结算 296
+    //        哈哈 11:01 官方客户端自售 → 结算 315 = 自己摊 117+198
+    //      ⚠ 自己摊的价必须取 #192 摊位快照, 别用 #130#5/#6:
+    //        11:01 抓包里哈哈 #130=109/33 而摊位是 117/198, 服务端按摊位给钱(315)。
+    //   布局兜底顺序: 平铺#3(官方现役) → 平铺#4/#5 → 嵌套#1(12-08 早先扫出来的写法, 服务端也收)
+    //   ⚠ 蜜薯=0 时服务端先报 1034178「蜜薯不足」, 凭证校验在其后 → 没货时试不出布局, 别被这坑骗第二次。
     const payloadBuilders = [];
+    const layoutLabels = [];
     if (!selfStall && shareDesc && shareDesc.length) {
-        payloadBuilders.push((cnt, fld) => Buffer.concat([
-            encodeBytesField(1, Buffer.concat([encodeVarintField(1, gid), encodeBytesField(2, shareDesc)])),
-            encodeVarintField(2, cnt),
-        ]));
-        // 兜底: 老平铺布局(凭证放 #3/#4/#5) —— 万一哪天服务端校验改回去
         for (const fld of [3, 4, 5]) {
             payloadBuilders.push((cnt, useFld) => Buffer.concat([
                 encodeVarintField(1, gid), encodeVarintField(2, cnt),
                 encodeBytesField(useFld || fld, shareDesc),
             ]));
+            layoutLabels.push(`flat#${fld}`);
         }
+        // 兜底: 嵌套卡片消息 { #1 店主gid, #2 凭证 } 塞进 #1
+        payloadBuilders.push((cnt) => Buffer.concat([
+            encodeBytesField(1, Buffer.concat([encodeVarintField(1, gid), encodeBytesField(2, shareDesc)])),
+            encodeVarintField(2, cnt),
+        ]));
+        layoutLabels.push('nested');
     }
     if (!payloadBuilders.length) {
         payloadBuilders.push((cnt) => Buffer.concat([encodeVarintField(1, gid), encodeVarintField(2, cnt)]));
+        layoutLabels.push('self');
     }
     let layoutUsed = 'self';
+    // 自己摊的计价构成: 服务端按 #192 摊位快照(价 + 摊上存量)给钱, 读不到才退 #130#5/#6
+    const ownStallPrice = toInt(cur.stall && cur.stall.price) || 0;
+    const ownBasePrice = ownStallPrice || (toInt(cur.state.basePrice) || 0);
+    const ownHoldAmt = ownStallPrice ? (toInt(cur.stall && cur.stall.holding) || 0) : (toInt(cur.state.holding) || 0);
 
     while (remaining > 0 && rounds < MAX_SELL_ROUNDS) {
         rounds += 1;
@@ -899,7 +919,7 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
         for (let i = 0; i < payloadBuilders.length; i += 1) {
             r = await op(CMD_SELL, CMD_SELL + FIELD_OFFSET, payloadBuilders[i](remaining));
             if (r.ok || r.errorCode !== 1034184) {
-                layoutUsed = selfStall ? 'self' : (i === 0 ? 'nested' : `flat#${i + 2}`);
+                layoutUsed = layoutLabels[i] || (selfStall ? 'self' : `try#${i}`);
                 break;
             }
         }
@@ -938,11 +958,14 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
             income,
             targetGid: gid,
             targetName,
-            // 卖家自己摊的构成: 单价的真实来源
-            sellerBasePrice: toInt(cur.state.basePrice) || 0,
-            sellerStallHolding: Math.max(0, unitPrice - (toInt(cur.state.basePrice) || 0)),
-            stallBasePrice: ctx.stallBasePrice != null ? ctx.stallBasePrice : (selfStall ? cur.state.basePrice : null),
-            stallHolding: ctx.stallHolding != null ? ctx.stallHolding : (selfStall ? cur.state.holding : null),
+            // 结算单价 = 回包 #193#2, 它恒等于**卖家自己摊**的(摊位价 + 摊上存量); 目标摊只影响薯往哪去
+            sellerBasePrice: ownBasePrice,
+            sellerStallHolding: ownHoldAmt,
+            // 卖到的那家摊的构成(仅作去向记录, 不参与计价)
+            stallBasePrice: ctx.stallBasePrice != null ? ctx.stallBasePrice : null,
+            stallHolding: ctx.stallHolding != null ? ctx.stallHolding : null,
+            priceBasis: 'ownStall',
+            shareLayout: layoutUsed,
             quotaLeft,
             coin,
             source: ctx.source,
@@ -962,7 +985,7 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
         targetGid: gid,
         targetName,
         selfStall,
-        shareLayout: layoutUsed,   // 'nested'(现行) / 'flat#3..' (兜底) / 'self'
+        shareLayout: layoutUsed,   // 'flat#3'(官方现役) / 'flat#4'/'flat#5'/'nested'(兜底) / 'self'
         remaining,
         records,
         record: records[0] || null,
@@ -1143,14 +1166,26 @@ async function runAuto(cfg = {}, breaker = null) {
             }
             // ⭐ 2026-12-08 用户指出: 自己摊价更高时不该卖别人家(账号6 自己 389, 却跑去卖 315 的哈哈)。
             //   自己摊也进比价 —— 自己最高就卖自己(App 允许, 不需要分享凭证, 也不会把 2% 提成送人)。
+            //   ⚠ 自己摊的价必须取 #192 摊位快照(price+holding), 别用 #130#5/#6:
+            //     11:01 抓包里哈哈 #130=109/33 而摊位是 117/198, 服务端按摊位给钱(315)。
+            //   📌 计价规则(5 条线上记录定版): **单价恒等于卖家自己摊的价, 卖到谁家都一样**。
+            //     所以"卖给最高价的号"不多赚一分钱, 它的真实作用是把薯堆进那个摊,
+            //     推高那个摊的摊上存量 → 推高那个号自己以后卖薯的单价(账号6 从 108 涨到 389 就是这么来的)。
+            //     集中喂一个号(账号6)是刻意的: 让它的价越堆越高。
             let ownEff = 0;
+            let ownBase = 0;
+            let ownHold = 0;
             let ownState = null;
             if (!targetGid) {
                 try {
                     const st = await getState();
                     if (st.ok && st.state) {
                         ownState = st.state;
-                        ownEff = (toInt(st.state.basePrice) || 0) + (toInt(st.state.holding) || 0);
+                        const sBase = toInt(st.stall && st.stall.price) || 0;
+                        const sHold = toInt(st.stall && st.stall.holding) || 0;
+                        ownBase = sBase > 0 ? sBase : (toInt(st.state.basePrice) || 0);
+                        ownHold = sBase > 0 ? sHold : (toInt(st.state.holding) || 0);
+                        ownEff = ownBase + ownHold;
                     }
                 } catch { /* 读不到自己摊就算了, 不影响卖别人家 */ }
             }
@@ -1160,10 +1195,10 @@ async function runAuto(cfg = {}, breaker = null) {
                     // 自己摊就是最高价: 卖自己, 不折腾凭证
                     targetGid = myGidNow;
                     targetTier = priceTierOf(ownEff);
-                    targetNote = `→自己摊(现价${ownEff},${targetTier.tierName},自己家最高价)`;
+                    targetNote = `→自己摊(现价${ownEff}=${ownBase}基础+${ownHold}存量,${targetTier.tierName},自己家最高价)`;
                     sellCtx.targetName = nameOfGid(myGidNow, myGidNow);
-                    sellCtx.stallBasePrice = toInt(ownState && ownState.basePrice) || 0;
-                    sellCtx.stallHolding = toInt(ownState && ownState.holding) || 0;
+                    sellCtx.stallBasePrice = ownBase;
+                    sellCtx.stallHolding = ownHold;
                 } else if (p.best) {
                     // 候选列表也带上档位, 页面/日志用
                     for (const row of p.rows) row.priceTier = priceTierOf(row.effPrice).tierName;
@@ -1176,7 +1211,8 @@ async function runAuto(cfg = {}, breaker = null) {
                         out.sellTierNote = `降档卖: 期望${minTierId === 3 ? '超高价' : minTierId === 2 ? '高价' : `tier${minTierId}`}, 全号最高只有 ${p.best.effPrice}(${bestTier.tierName})`;
                     }
                     targetGid = p.best.gid;
-                    targetTier = bestTier;
+                    // 到手单价是自己摊的 ownEff, 档位按它标(目标摊的价只影响薯往哪去)
+                    targetTier = ownEff > 0 ? priceTierOf(ownEff) : bestTier;
                     targetNote = `→${p.best.name}(现价${p.best.effPrice}=${p.best.basePrice}基础+${p.best.holding}存量,${bestTier.tierName})`;
                     sellCtx.targetName = p.best.name;
                     sellCtx.stallBasePrice = p.best.basePrice;
@@ -1278,7 +1314,7 @@ async function probeSellTargetsReal() {
     const myGid = toNum(getUserState().gid);
     const rows = [];
     for (const t of SELL_TARGET_GIDS) {
-        if (t.gid === myGid) continue; // 自己摊做兜底, 不参与比价
+        if (t.gid === myGid) continue; // 自己摊在 runAuto 里单独算(#192 快照), 这里只探别人家
         // 2026-12-06: 带店主的分享卡片凭证(1034184 校验); 没卡片的目标照探(会回 1034184)
         const card = readShareCard(t.gid);
         const r = await getFriendStall(t.gid, card ? Buffer.from(card.descHex, 'hex') : null);
