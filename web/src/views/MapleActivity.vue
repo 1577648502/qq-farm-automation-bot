@@ -658,15 +658,15 @@ watch(currentAccountId, () => refresh())
               <span class="font-medium">×{{ r.soldCount }}</span>
               <span class="text-gray-400">@</span>
               <span class="font-medium">{{ r.unitPrice }}</span>
-              <span v-if="r.sellerBasePrice != null" class="text-[11px] text-gray-400">
-                (自己摊 {{ r.sellerBasePrice }}基础 + {{ r.sellerStallHolding ?? 0 }}存量)
+              <span v-if="r.stallBasePrice != null" class="text-[11px] text-gray-400">
+                ({{ r.selfStall ? '自己摊' : '该摊' }} {{ r.stallBasePrice }}基础 + {{ r.stallHolding ?? 0 }}存量)
               </span>
               <span
-                v-if="!r.selfStall && r.stallBasePrice != null"
+                v-if="!r.selfStall && r.sellerBasePrice != null"
                 class="text-[11px] text-gray-400"
-                title="目标摊的价只影响薯往哪去, 不参与计价"
+                title="卖家自己摊的价, 只作对照: 卖到别人摊按别人的价结算"
               >
-                / 该摊 {{ r.stallBasePrice }}+{{ r.stallHolding ?? 0 }}
+                / 自己摊 {{ r.sellerBasePrice }}+{{ r.sellerStallHolding ?? 0 }}
               </span>
             </div>
             <div class="flex items-center gap-3">
@@ -682,7 +682,7 @@ watch(currentAccountId, () => refresh())
       </section>
 
       <div class="text-xs text-gray-400">
-        说明: 结算单价 = **自己摊**的（摊位价 + 自己摊上存量），卖到谁家都一样价。2026-12-08 五条线上记录定版：南桉 295、哈哈 315、蔡徐坤 389、润出去 296 —— 这四单全是卖给蔡徐坤的摊（389），结算都按自己摊的价；其中蔡徐坤卖到更便宜的哈哈摊（315）也只按自己的 389 结算。所以"挑最高价摊去卖"不会多赚，只是把薯挪个地方。每日 24:00 系统按 80 金收购剩余蜜薯并清仓，远低于摊位价 — 建议每天卖光。
+        说明: 结算单价 = **卖到的那家摊**的（收购价 + 摊上存量）。2026-12-08 实测：哈哈自己摊 315，用官方平铺布局卖 1 个到蔡徐坤摊（158+231）拿到 **389**。所以自动卖会挑自己所有号里出价最高的那家。每日 24:00 系统按 80 金收购剩余蜜薯并清仓，远低于摊位价 — 建议每天卖光。
       </div>
     </div>
   </div>

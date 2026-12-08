@@ -166,13 +166,17 @@ const maple = require(`${SB}/src/services/maple-market`);
             93: (payload) => {
                 calls.push({ cmd: 93, payload });
                 // #193 {#1 实卖, #2 单价, #3 收入, #4 剩余额度, #5 福币}
-                return reply(93, Buffer.concat([f(1, 5), f(2, 158), f(3, 790), f(4, 7995), f(5, 5790)]));
+                // 单价 = 目标摊 158+231 = 389 (2026-12-08 线上实测就是这么给的)
+                return reply(93, Buffer.concat([f(1, 5), f(2, 389), f(3, 1945), f(4, 7995), f(5, 5790)]));
             },
         };
         const r = await maple.sellToGid(OWNER_GID, 5);
         check('卖出 ok', r.ok === true, r);
         check('卖出数量 5', r.soldCount === 5, r.soldCount);
-        check('收入 790', r.income === 790, r.income);
+        check('收入 1945 = 5 × 目标摊价 389', r.income === 1945, r.income);
+        check('单价按目标摊 389', r.unitPrice === 389, r.unitPrice);
+        check('记录 priceBasis=targetStall', r.record && r.record.priceBasis === 'targetStall', r.record && r.record.priceBasis);
+        check('记录里目标摊构成 158+231', !!r.record && r.record.stallBasePrice === 158 && r.record.stallHolding === 231, r.record);
         check('用了卡片', r.cardUsed === true, r);
         const sell = calls.filter(c => c.cmd === 93).pop();
         // ⭐ 2026-12-08 11:01 官方客户端抓包实证布局: #193 = { #1 店主gid(varint), #2 数量, #3 凭证(50B) }

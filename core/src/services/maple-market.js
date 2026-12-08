@@ -740,13 +740,13 @@ function addSellRecord(entry = {}) {
         targetGid: toNum(entry.targetGid) || 0,
         targetName: '',
         selfStall: false,
-        // 结算单价的真实来源: **卖家自己摊**的 摊位价 + 摊上存量(2026-12-08 五条记录, 含 4 条跨摊单)
-        sellerBasePrice: entry.sellerBasePrice == null ? null : toInt(entry.sellerBasePrice),
-        sellerStallHolding: entry.sellerStallHolding == null ? null : toInt(entry.sellerStallHolding),
-        // 卖到的那家摊当时的构成 —— 只记录去向, 不参与计价
+        // 结算单价的来源: **卖到的那家摊**的 收购价 + 摊上存量(2026-12-08 用平铺#3 实测 1 个 = 389 = 158+231)
         stallBasePrice: entry.stallBasePrice == null ? null : toInt(entry.stallBasePrice),
         stallHolding: entry.stallHolding == null ? null : toInt(entry.stallHolding),
-        priceBasis: 'ownStall',
+        // 卖家自己摊当时的构成 —— 只作对照
+        sellerBasePrice: entry.sellerBasePrice == null ? null : toInt(entry.sellerBasePrice),
+        sellerStallHolding: entry.sellerStallHolding == null ? null : toInt(entry.sellerStallHolding),
+        priceBasis: entry.priceBasis === 'ownStall' ? 'ownStall' : 'targetStall',
         // 跨摊卖用到的 cmd93 布局: flat#3 官方现役 / nested / flat#4 / flat#5 / self
         shareLayout: entry.shareLayout || '',
         quotaLeft: toInt(entry.quotaLeft) || 0,
@@ -875,15 +875,12 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
     //   #193 = { #1 = 店主 gid(变长), #2 = 数量, #3 = 进摊凭证(50B = cmd98 #198#4#5) }
     //   原始帧: 08 b1aad5d504 | 10 1e | 1a 32 08dc8590c607...  → #1 gid 1253397809, #2 数量 30, #3 凭证
     //   回包 #193 = { #1 实卖数, #2 单价, #3 收入, #4 剩余额度, #5 福币 } → 30 / 315 / 9450 / 7970 / 65036
-    //   ⭐ 定价来源: **卖家自己摊的(#192#1 价 + #192#2 摊上存量)**, 跟卖到谁家无关。
-    //      5 条线上记录全对得上(跨摊单是关键反证):
-    //        南桉 自己 196+99=295 → 卖给蔡徐坤(389) 结算 295
-    //        哈哈 自己 117+198=315 → 卖给蔡徐坤(389) 结算 315
-    //        蔡徐坤 自己 158+231=389 → 卖给哈哈(315) 结算 389  ← 目标更便宜也照自己的价给钱
-    //        润出去 自己 131+165=296 → 卖给蔡徐坤(389) 结算 296
-    //        哈哈 11:01 官方客户端自售 → 结算 315 = 自己摊 117+198
-    //      ⚠ 自己摊的价必须取 #192 摊位快照, 别用 #130#5/#6:
-    //        11:01 抓包里哈哈 #130=109/33 而摊位是 117/198, 服务端按摊位给钱(315)。
+    //   ⭐ 定价来源: **卖到的那家摊的价(#192#1 收购价 + #192#2 摊上存量)**, 2026-12-08 实测闭环:
+    //      哈哈(自己摊 117+198=315) 用平铺 #3 卖 1 个给蔡徐坤(摊 158+231) → 回包 #2 单价 = **389** = 158+231
+    //      同一天 11:01 抓包(客户端是北栎, 自己摊 109+33=142) 卖 30 个给哈哈摊(117+198) → 单价 **315** = 117+198
+    //   ⚠ 别被嵌套布局骗了: #1 里塞 {#1 gid, #2 凭证} 这种写法服务端不报错(没有 1034184), 但**仍按自己摊成交**,
+    //      结算价 = 自己摊的价 —— 12-08 早上那批"跨摊单"(295/315/389/296 全等于各自自己摊价)就是这么来的假跨摊。
+    //      只有平铺 #3 才是真的卖到目标摊、按目标摊的价结算。
     //   布局兜底顺序: 平铺#3(官方现役) → 平铺#4/#5 → 嵌套#1(12-08 早先扫出来的写法, 服务端也收)
     //   ⚠ 蜜薯=0 时服务端先报 1034178「蜜薯不足」, 凭证校验在其后 → 没货时试不出布局, 别被这坑骗第二次。
     const payloadBuilders = [];
@@ -958,13 +955,13 @@ async function sellPotato(count = 0, targetGid = 0, ctx = {}) {
             income,
             targetGid: gid,
             targetName,
-            // 结算单价 = 回包 #193#2, 它恒等于**卖家自己摊**的(摊位价 + 摊上存量); 目标摊只影响薯往哪去
+            // 结算单价 = 回包 #193#2 = **卖到的那家摊**的(收购价 + 摊上存量); 自售时目标摊就是自己摊
+            stallBasePrice: ctx.stallBasePrice != null ? ctx.stallBasePrice : ownBasePrice,
+            stallHolding: ctx.stallHolding != null ? ctx.stallHolding : ownHoldAmt,
+            // 卖家自己摊当时的构成 —— 只作对照, 不参与计价
             sellerBasePrice: ownBasePrice,
             sellerStallHolding: ownHoldAmt,
-            // 卖到的那家摊的构成(仅作去向记录, 不参与计价)
-            stallBasePrice: ctx.stallBasePrice != null ? ctx.stallBasePrice : null,
-            stallHolding: ctx.stallHolding != null ? ctx.stallHolding : null,
-            priceBasis: 'ownStall',
+            priceBasis: selfStall ? 'ownStall' : 'targetStall',
             shareLayout: layoutUsed,
             quotaLeft,
             coin,
@@ -1168,10 +1165,9 @@ async function runAuto(cfg = {}, breaker = null) {
             //   自己摊也进比价 —— 自己最高就卖自己(App 允许, 不需要分享凭证, 也不会把 2% 提成送人)。
             //   ⚠ 自己摊的价必须取 #192 摊位快照(price+holding), 别用 #130#5/#6:
             //     11:01 抓包里哈哈 #130=109/33 而摊位是 117/198, 服务端按摊位给钱(315)。
-            //   📌 计价规则(5 条线上记录定版): **单价恒等于卖家自己摊的价, 卖到谁家都一样**。
-            //     所以"卖给最高价的号"不多赚一分钱, 它的真实作用是把薯堆进那个摊,
-            //     推高那个摊的摊上存量 → 推高那个号自己以后卖薯的单价(账号6 从 108 涨到 389 就是这么来的)。
-            //     集中喂一个号(账号6)是刻意的: 让它的价越堆越高。
+            //   📌 计价规则(2026-12-08 平铺#3 实测): **卖到哪家摊就按哪家的价结算** ——
+            //     哈哈自己摊 315, 卖 1 个到蔡徐坤摊(158+231) 拿到 389。所以"挑最高价的号卖"是真的多赚。
+            //     (旧嵌套布局是假跨摊: 不报错但按自己摊成交, 所以老记录里单价全等于自己摊价。)
             let ownEff = 0;
             let ownBase = 0;
             let ownHold = 0;
@@ -1211,8 +1207,8 @@ async function runAuto(cfg = {}, breaker = null) {
                         out.sellTierNote = `降档卖: 期望${minTierId === 3 ? '超高价' : minTierId === 2 ? '高价' : `tier${minTierId}`}, 全号最高只有 ${p.best.effPrice}(${bestTier.tierName})`;
                     }
                     targetGid = p.best.gid;
-                    // 到手单价是自己摊的 ownEff, 档位按它标(目标摊的价只影响薯往哪去)
-                    targetTier = ownEff > 0 ? priceTierOf(ownEff) : bestTier;
+                    // 到手单价 = 目标摊的价(实测 389 = 158+231), 档位就按它标
+                    targetTier = bestTier;
                     targetNote = `→${p.best.name}(现价${p.best.effPrice}=${p.best.basePrice}基础+${p.best.holding}存量,${bestTier.tierName})`;
                     sellCtx.targetName = p.best.name;
                     sellCtx.stallBasePrice = p.best.basePrice;
