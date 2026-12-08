@@ -85,6 +85,15 @@ function createRuntimeState(options) {
             refreshShopMaxRounds: (typeof store.getRefreshShopConfig === 'function'
                 ? store.getRefreshShopConfig(accountId).maxRounds
                 : 2),
+            // 以薯换福(2026-12-08): ⚠ 这里此前**一个 maple 字段都没下发** —— 主进程保存设置后
+            //   worker 里 cfg 仍是启动时的旧值, 表现为"设了卖薯目标/开了卖薯下一轮照样不卖"
+            //   (账号1/3/4 之所以生效是重启时从磁盘重新加载的假象)。与口令码/稀有商店同坑。
+            mapleEnabled: (typeof store.getMapleConfig === 'function' ? store.getMapleConfig(accountId).enabled : true),
+            mapleSell: (typeof store.getMapleConfig === 'function' ? store.getMapleConfig(accountId).sell : true),
+            mapleSellMinTier: (typeof store.getMapleConfig === 'function' ? store.getMapleConfig(accountId).sellMinTier : 3),
+            mapleSellTargetGid: (typeof store.getMapleConfig === 'function' ? store.getMapleConfig(accountId).sellTargetGid : 0),
+            mapleAutoExchange: (typeof store.getMapleConfig === 'function' ? store.getMapleConfig(accountId).autoExchange : false),
+            mapleExchangeRules: (typeof store.getMapleConfig === 'function' ? store.getMapleConfig(accountId).exchangeRules : []),
             __revision: configRevision,
         };
     }
