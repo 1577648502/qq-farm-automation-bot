@@ -450,7 +450,11 @@ function createWorkerManager(options) {
                                 : (method === 'getIllustratedPlan' ? 45000
                                     // runIllustratedPlan: 再叠加 买 1 颗 + 种 1 块
                                     : (method === 'runIllustratedPlan' ? 90000
-                                        : (method === 'syncIllustratedPlan' ? 45000 : 10000))))))));
+                                        : (method === 'syncIllustratedPlan' ? 45000
+                                        // 牧场图鉴计划: 拉图鉴(101)+幼崽商店+重量分+牧场详情+背包, 45s 不够
+                                        : (method === 'getRanchPlan' ? 60000
+                                            : (method === 'runRanchPlan' ? 90000
+                                                : (method === 'syncRanchPlan' ? 45000 : 10000)))))))))));
             managerScheduler.setTimeoutTask(`api_timeout_${accountId}_${id}`, timeoutMs, () => {
                 if (worker.requests.has(id)) {
                     worker.requests.delete(id);

@@ -49,6 +49,10 @@ function createRuntimeState(options) {
             illustratedPlanMode: (typeof store.getIllustratedPlanMode === 'function'
                 ? store.getIllustratedPlanMode(accountId)
                 : 'off'),
+            // 牧场图鉴激活计划(2026-12-08): 同上, 不下发 worker 里牧场永远读 off
+            ranchIllustratedPlanMode: (typeof store.getRanchIllustratedPlanMode === 'function'
+                ? store.getRanchIllustratedPlanMode(accountId)
+                : 'off'),
             intervals: store.getIntervals(accountId),
             friendQuietHours: store.getFriendQuietHours(accountId),
             friendBlacklist: store.getFriendBlacklist(accountId),

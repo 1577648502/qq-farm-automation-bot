@@ -1327,6 +1327,28 @@ async function autoPlaceCubs(opts = {}) {
     // 场景被锁(1045002)时不要再发请求, 否则只会刷错误
     if (sceneLocked && Date.now() - sceneLockedAt < SCENE_LOCK_RETRY_MS) return result;
 
+    // ===== 牧场图鉴激活计划(巨大图鉴, 2026-12-08) =====
+    // 巨大图鉴 = 重量分档位(GetRanchWeightScoreV2), 不是列表。下一档没到就放 1 只巨大幼崽
+    // 涨重量分; 到了最大档就不放(别白放)。它**不吃「背包优先」开关** —— 计划开着就是用户
+    // 明确要求涨重量分; 也只放巨大崽(65xxx/75xxx), 不碰普通崽。
+    try {
+        const ranchPlan = require('./ranch-plan');
+        const storeMod = require('../models/store');
+        const accId = process.env.FARM_ACCOUNT_ID || '';
+        const planMode = typeof storeMod.getRanchIllustratedPlanMode === 'function'
+            ? storeMod.getRanchIllustratedPlanMode(accId)
+            : 'off';
+        if (ranchPlan.MODE_CATEGORIES[ranchPlan.normalizeMode(planMode)].huge) {
+            const huge = await ranchPlan.runHugeOnce({ mode: planMode, accountId: accId });
+            if (huge && huge.placed > 0) {
+                result.placed += huge.placed;
+                result.details.push(`${huge.cub.name}x${huge.placed}(巨大, 涨重量分)`);
+            }
+        }
+    } catch (e) {
+        // 计划异常不影响正常入栏
+    }
+
     // ⭐ 2026-11-20 用户要求: **只有「背包优先」策略才自动把背包幼崽入栏**。
     //   其他策略(最大净利润/时等)下, 用户不选背包 → 不碰背包,
     //   由 autoBuyCubs 按商店策略买新幼崽。
@@ -1975,14 +1997,18 @@ async function getRanchWeightScore() {
     const { body: replyBody } = await network.sendMsgAsync(
         'gamepb.illustratedpb.IllustratedService', 'GetRanchWeightScoreV2', Buffer.alloc(0));
     const buf = Buffer.isBuffer(replyBody) ? replyBody : Buffer.from(replyBody || []);
-    const out = { tiers: [] };
+    // 图鉴激活计划(2026-12-08): 回应顶层还有 #1=当前重量分, 每档 #4=当前可领。
+    //   旧解析只读 tiers, 巨大图鉴计划没法判"下一档还差多少" —— 补上, 只增字段不改旧字段。
+    const out = { score: 0, tiers: [] };
     for (const [f, w, v] of walkWire(buf)) {
+        if (f === 1 && w === 0) out.score = Number(v);
         if (f === 4 && w === 2) {
             const tier = {};
             const rewards = [];
             for (const [f2, w2, v2] of walkWire(v)) {
                 if (f2 === 1 && w2 === 0) tier.level = Number(v2);
                 else if (f2 === 2 && w2 === 0) tier.requiredWeight = Number(v2);
+                else if (f2 === 4 && w2 === 0) tier.claimable = !!Number(v2);
                 else if (f2 === 3 && w2 === 2) {
                     const r = {};
                     for (const [f3, , v3] of walkWire(v2)) {
@@ -4948,6 +4974,27 @@ async function autoBuyCubs(opts = {}) {
         return result;
     }
 
+    // ===== 牧场图鉴激活计划(普通图鉴 101, 2026-12-08) =====
+    // 用户口径: 优先养「图鉴里还没激活」的动物, 一个目标只买 1 只、只占 1 个栏位,
+    // 同一个目标买过一次就不再买(图鉴要收到手才激活, 反复买是白花钱)。
+    // 目标不在可买列表(限购满/等级不够)时静默回到原策略, 不挡正常购买。
+    const accId = process.env.FARM_ACCOUNT_ID || '';
+    let planPick = null;
+    try {
+        const ranchPlan = require('./ranch-plan');
+        const storeMod = require('../models/store');
+        const planMode = typeof storeMod.getRanchIllustratedPlanMode === 'function'
+            ? storeMod.getRanchIllustratedPlanMode(accId)
+            : 'off';
+        planPick = await ranchPlan.pickTargetForBuy(usable, { mode: planMode, accountId: accId });
+        if (planPick) {
+            usable = usable.filter(g => toNum(g.goodsId) === planPick.goodsId);
+            if (!usable.length) planPick = null;
+        }
+    } catch (e) {
+        planPick = null;
+    }
+
     // ⭐ 2026-11-20 用户要求: 移除单轮预算上限(默认 5000 金券)。
     //   空槽有几个就买几只(仍受单轮 4 只与限购约束); 只有显式传 maxSpend 时才限制。
     const maxSpend = toNum(opts.maxSpend) > 0 ? toNum(opts.maxSpend) : Infinity;
@@ -5048,16 +5095,18 @@ async function autoBuyCubs(opts = {}) {
         if (kindSlot.free <= 0) continue;
         // bag_priority: 该栏舍的背包幼崽还没消化完 → 这一栏舍不买(另一栏舍不受影响)。
         // 巨大幼崽不计入(bagUsable* 已排除), 服务端拒收的崽不挡正常购买。
-        if (strategyNow === 'bag_priority' && kindSlot.key === 'coop' && bagUsableCoop > 0) continue;
-        if (strategyNow === 'bag_priority' && kindSlot.key === 'pen' && bagUsablePen > 0) continue;
+        // 图鉴计划(planPick): 目标是「未激活图鉴」的动物, 优先于背包暂停, 不跳过
+        if (!planPick && strategyNow === 'bag_priority' && kindSlot.key === 'coop' && bagUsableCoop > 0) continue;
+        if (!planPick && strategyNow === 'bag_priority' && kindSlot.key === 'pen' && bagUsablePen > 0) continue;
         const kindUsable = usable.filter(g => g.animalId >= kindSlot.lo && g.animalId < kindSlot.hi);
         for (const g of kindUsable) {
             if (boughtPerKind[kindSlot.key] >= kindSlot.free || spend >= maxSpend) break;
             // 限购余量
             const remain = g.limit > 0 ? Math.max(0, g.limit - g.bought) : 99;
             if (remain <= 0) continue;
-            // 只买这一种, 一次买满该栏舍剩余空槽(只受限购与单轮上限约束)
-            const count = Math.min(kindSlot.free - boughtPerKind[kindSlot.key], remain);
+            // 只买这一种, 一次买满该栏舍剩余空槽(只受限购与单轮上限约束)。
+            // 图鉴计划: 一个目标只买 1 只(用户要求: 别一次性买一堆种同一个)
+            const count = Math.min(planPick ? 1 : kindSlot.free - boughtPerKind[kindSlot.key], remain);
             if (count <= 0) continue;
             try {
                 const reply = await purchaseShopGoods(g.goodsId, count, g.price);
@@ -5082,6 +5131,22 @@ async function autoBuyCubs(opts = {}) {
         }
     }
     result.spent = spend;
+    if (planPick && result.bought > 0) {
+        // 图鉴计划: 记账(同一个目标买过就不再买) + 立即入栏(别等下一轮背包优先)
+        try {
+            const ranchPlan = require('./ranch-plan');
+            ranchPlan.recordBought(accId, planPick);
+            const placed = await placeAnimal(planPick.animalId);
+            log('牧场图鉴', `普通图鉴计划: 买下 ${planPick.name} 幼崽 ×1 并入栏 (图鉴条目 ${planPick.entryId}, goods ${planPick.goodsId})`, {
+                module: 'ranch', event: '牧场图鉴计划', result: 'ok',
+                entryId: planPick.entryId, animalId: planPick.animalId, placed: !!(placed && placed.ok),
+            });
+        } catch (e) {
+            logWarn('牧场图鉴', `普通图鉴计划入栏失败: ${String((e && e.message) || e).slice(0, 60)}`, {
+                module: 'ranch', event: '牧场图鉴计划', result: 'error',
+            });
+        }
+    }
     if (result.bought > 0) {
         log('牧场', `买幼崽完成: ${result.details.join('，')}，共 ${result.bought} 只 / ${spend} 金券`, {
             module: 'ranch', event: '买幼崽', result: 'ok', count: result.bought, spent: spend,

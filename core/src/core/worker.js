@@ -1955,6 +1955,34 @@ async function handleApiCall(msg) {
                 result.emptyLandCount = status.empty.length;
                 break;
             }
+            // ===== 牧场图鉴激活计划(2026-12-08): 普通图鉴 101 + 巨大图鉴重量档位 =====
+            case 'getRanchPlan': {
+                const ranchPlan = require('../services/ranch-plan');
+                const storeMod = require('../models/store');
+                const mode = ranchPlan.normalizeMode(args[0]
+                    || (typeof storeMod.getRanchIllustratedPlanMode === 'function' ? storeMod.getRanchIllustratedPlanMode() : 'off'));
+                result = await ranchPlan.getRanchPlanStatus({
+                    mode,
+                    accountId: process.env.FARM_ACCOUNT_ID || '',
+                });
+                break;
+            }
+            case 'runRanchPlan': {
+                const ranchPlan = require('../services/ranch-plan');
+                const storeMod = require('../models/store');
+                const mode = ranchPlan.normalizeMode(args[0]
+                    || (typeof storeMod.getRanchIllustratedPlanMode === 'function' ? storeMod.getRanchIllustratedPlanMode() : 'off'));
+                result = await ranchPlan.runPlanOnce({ mode, accountId: process.env.FARM_ACCOUNT_ID || '' });
+                break;
+            }
+            case 'syncRanchPlan': {
+                const ranchPlan = require('../services/ranch-plan');
+                const storeMod = require('../models/store');
+                const mode = ranchPlan.normalizeMode(args[0]
+                    || (typeof storeMod.getRanchIllustratedPlanMode === 'function' ? storeMod.getRanchIllustratedPlanMode() : 'off'));
+                result = await ranchPlan.syncRanchActivated({ mode, accountId: process.env.FARM_ACCOUNT_ID || '' });
+                break;
+            }
             // 把图鉴里已经 planted=true 的目标补进 done(别的客户端种的也算)
             case 'syncIllustratedPlan': {
                 const planSvc = require('../services/illustrated-plan');

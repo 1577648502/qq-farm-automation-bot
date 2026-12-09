@@ -77,10 +77,12 @@ const WORKER_SYNC_REQUIRED = [
     'mapleAutoExchange', 'mapleExchangeRules',
     // 图鉴激活计划(2026-12-08): 不下发 worker 就永远读 off, 设置里选了也不种图鉴
     'illustratedPlanMode',
+    // 牧场图鉴激活计划(2026-12-08): 同上, 牧场侧
+    'ranchIllustratedPlanMode',
 ];
 
 // 只关心这些前缀(避免把 intervals/ui 等历史噪音算进来)
-const WATCH = /^(?:rob|buyBook|stealth|fertilizer|plant|bagSeed|steal|giftCode|refreshShop|illustrated)/;
+const WATCH = /^(?:rob|buyBook|stealth|fertilizer|plant|bagSeed|steal|giftCode|refreshShop|illustrated|ranchIllustrated)/;
 
 // 前端有意做的字段别名(读取侧用短名, 前端再映射成长名)
 const ALIASES = {

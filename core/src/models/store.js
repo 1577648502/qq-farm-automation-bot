@@ -63,6 +63,18 @@ function normalizeIllustratedPlanMode(v, fallback = DEFAULT_ILLUSTRATED_PLAN_MOD
     const s = String(v || '').trim().toLowerCase();
     return ALLOWED_ILLUSTRATED_PLAN_MODES.includes(s) ? s : fallback;
 }
+// 牧场图鉴激活计划(2026-12-08, 与农场图鉴计划独立 —— 牧场/农场的策略本来就不通用):
+//   off    关闭
+//   normal 只做普通图鉴(list_type=101, 优先养没激活的动物, 一次买 1 只)
+//   huge   只做巨大图鉴(重量分档位, 下一档没到就放巨大幼崽)
+//   both   两个都做
+// 语义见 services/ranch-plan.js。
+const ALLOWED_RANCH_ILLUSTRATED_PLAN_MODES = ['off', 'normal', 'huge', 'both'];
+const DEFAULT_RANCH_ILLUSTRATED_PLAN_MODE = 'off';
+function normalizeRanchIllustratedPlanMode(v, fallback = DEFAULT_RANCH_ILLUSTRATED_PLAN_MODE) {
+    const s = String(v || '').trim().toLowerCase();
+    return ALLOWED_RANCH_ILLUSTRATED_PLAN_MODES.includes(s) ? s : fallback;
+}
 const ALLOWED_BAG_SEED_FALLBACK_STRATEGIES = ALLOWED_PLANTING_STRATEGIES.filter(s => s !== 'bag_priority');
 // 牧场幼崽购买策略(独立于农场的种植策略)
 // 牧场幼崽主策略(对应农场 ALLOWED_PLANTING_STRATEGIES 的牧场版)
@@ -247,6 +259,7 @@ const DEFAULT_ACCOUNT_CONFIG = {
     preferredSeedId: 0,
     // 图鉴激活计划: off/normal/golden/both —— 未激活图鉴优先进空地(见 services/illustrated-plan.js)
     illustratedPlanMode: DEFAULT_ILLUSTRATED_PLAN_MODE,
+    ranchIllustratedPlanMode: DEFAULT_RANCH_ILLUSTRATED_PLAN_MODE,
     // ---- 牧场幼崽策略: 完全对照农场的三段结构 ----
     //   农场: plantingStrategy(主策略) + bagSeedPriority(背包顺序) + bagSeedFallbackStrategy(第二策略)
     //   牧场: ranchCubStrategy(主策略) + ranchCubPriority(顺序) + ranchCubFallbackStrategy(第二策略)
@@ -518,6 +531,7 @@ function cloneAccountConfig(base = DEFAULT_ACCOUNT_CONFIG) {
             : DEFAULT_ACCOUNT_CONFIG.plantingStrategy,
         preferredSeedId: Math.max(0, Number.parseInt(base.preferredSeedId, 10) || 0),
         illustratedPlanMode: normalizeIllustratedPlanMode(base.illustratedPlanMode),
+        ranchIllustratedPlanMode: normalizeRanchIllustratedPlanMode(base.ranchIllustratedPlanMode),
         // 牧场幼崽策略(与农场独立)
         ranchCubStrategy: normalizeRanchCubStrategy(base.ranchCubStrategy),
         ranchCubPriority: (Array.isArray(base.ranchCubPriority) ? base.ranchCubPriority : [])
@@ -608,6 +622,9 @@ function normalizeAccountConfig(input, fallback = accountFallbackConfig) {
     //   当天线上症状: 设置里选"普通图鉴"保存成功、回显立刻变回"关闭"。
     if (src.illustratedPlanMode !== undefined && src.illustratedPlanMode !== null) {
         cfg.illustratedPlanMode = normalizeIllustratedPlanMode(src.illustratedPlanMode, cfg.illustratedPlanMode);
+    }
+    if (src.ranchIllustratedPlanMode !== undefined && src.ranchIllustratedPlanMode !== null) {
+        cfg.ranchIllustratedPlanMode = normalizeRanchIllustratedPlanMode(src.ranchIllustratedPlanMode, cfg.ranchIllustratedPlanMode);
     }
 
     // 牧场幼崽策略
@@ -1065,6 +1082,7 @@ function getConfigSnapshot(accountId) {
         plantingStrategy: cfg.plantingStrategy,
         preferredSeedId: cfg.preferredSeedId,
         illustratedPlanMode: cfg.illustratedPlanMode,
+        ranchIllustratedPlanMode: cfg.ranchIllustratedPlanMode,
         // 牧场幼崽策略(独立于农场)
         ranchCubStrategy: cfg.ranchCubStrategy,
         ranchCubPriority: [...(cfg.ranchCubPriority || [])],
@@ -1167,6 +1185,11 @@ const ACCOUNT_CONFIG_NORMALIZERS = {
     illustratedPlanMode: (v, cur) => {
         const next = String(v || '').trim().toLowerCase();
         return ALLOWED_ILLUSTRATED_PLAN_MODES.includes(next) ? next : (cur || DEFAULT_ILLUSTRATED_PLAN_MODE);
+    },
+    // 牧场图鉴激活计划(2026-12-08): off/normal/huge/both, 非法值保持原值
+    ranchIllustratedPlanMode: (v, cur) => {
+        const next = String(v || '').trim().toLowerCase();
+        return ALLOWED_RANCH_ILLUSTRATED_PLAN_MODES.includes(next) ? next : (cur || DEFAULT_RANCH_ILLUSTRATED_PLAN_MODE);
     },
 
     // ⭐ 牧场幼崽策略(与农场独立)。
@@ -1403,6 +1426,11 @@ function getPlantingStrategy(accountId) {
 /** 图鉴激活计划模式: off/normal/golden/both */
 function getIllustratedPlanMode(accountId) {
     return normalizeIllustratedPlanMode(getAccountConfigSnapshot(accountId).illustratedPlanMode);
+}
+
+/** 牧场图鉴激活计划模式: off/normal/huge/both */
+function getRanchIllustratedPlanMode(accountId) {
+    return normalizeRanchIllustratedPlanMode(getAccountConfigSnapshot(accountId).ranchIllustratedPlanMode);
 }
 
 function getBagSeedPriority(accountId) {
@@ -2025,6 +2053,9 @@ module.exports = {
     getIllustratedPlanMode,
     normalizeIllustratedPlanMode,
     ALLOWED_ILLUSTRATED_PLAN_MODES,
+    getRanchIllustratedPlanMode,
+    normalizeRanchIllustratedPlanMode,
+    ALLOWED_RANCH_ILLUSTRATED_PLAN_MODES,
     getRobTreasureIntervalMinutes,
     getRobThrottleConfig,
     getBuyBookConfig,

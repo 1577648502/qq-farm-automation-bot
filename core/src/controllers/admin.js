@@ -2032,6 +2032,54 @@ app.use('/api', (req, res, next) => {
         }
     });
 
+    // ===== 牧场图鉴激活计划(2026-12-08) =====
+    // GET  /api/ranch/plan?mode=normal|huge|both  普通图鉴未激活清单 + 巨大图鉴重量档位
+    // POST /api/ranch/plan/run      手动做一轮(普通: 买 1 只幼崽; 巨大: 放 1 只巨大幼崽)
+    // POST /api/ranch/plan/sync     把已激活的补进 done(永不再做)
+    app.get('/api/ranch/plan', async (req, res) => {
+        const id = getAccId(req);
+        if (!id) return res.status(400).json({ ok: false });
+        if (!checkAccountAccess(req, id)) {
+            return res.status(403).json({ ok: false, error: '无权访问此账号' });
+        }
+        try {
+            const data = await provider.getRanchPlan(id, String(req.query.mode || ''));
+            res.json({ ok: true, data });
+        } catch (e) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/ranch/plan/run', async (req, res) => {
+        const id = getAccId(req);
+        if (!id) return res.status(400).json({ ok: false });
+        if (!checkAccountAccess(req, id)) {
+            return res.status(403).json({ ok: false, error: '无权访问此账号' });
+        }
+        try {
+            const body = req.body || {};
+            const data = await provider.runRanchPlan(id, String(body.mode || ''));
+            res.json({ ok: true, data });
+        } catch (e) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/ranch/plan/sync', async (req, res) => {
+        const id = getAccId(req);
+        if (!id) return res.status(400).json({ ok: false });
+        if (!checkAccountAccess(req, id)) {
+            return res.status(403).json({ ok: false, error: '无权访问此账号' });
+        }
+        try {
+            const body = req.body || {};
+            const data = await provider.syncRanchPlan(id, String(body.mode || ''));
+            res.json({ ok: true, data });
+        } catch (e) {
+            handleApiError(res, e);
+        }
+    });
+
     app.get('/api/bag', async (req, res) => {
         const id = getAccId(req);
         if (!id) return res.status(400).json({ ok: false });
@@ -2510,6 +2558,10 @@ app.use('/api', (req, res, next) => {
                     // 图鉴激活计划(2026-12-08): off/normal/golden/both
                     illustratedPlanMode: (id && typeof store.getIllustratedPlanMode === 'function')
                         ? store.getIllustratedPlanMode(id)
+                        : 'off',
+                    // 牧场图鉴激活计划(2026-12-08): off/normal/huge/both
+                    ranchIllustratedPlanMode: (id && typeof store.getRanchIllustratedPlanMode === 'function')
+                        ? store.getRanchIllustratedPlanMode(id)
                         : 'off',
                     // 防封号(低调)模式
                     stealthEnabled: !!stealth.enabled,

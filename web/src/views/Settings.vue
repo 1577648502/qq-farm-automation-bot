@@ -347,6 +347,8 @@ const localStrategySettings = ref({
   plantSeedExclude: [] as number[],
   // 图鉴激活计划(2026-12-08): off | normal | golden | both
   illustratedPlanMode: 'off',
+  // 牧场图鉴激活计划(2026-12-08): off | normal(普通图鉴) | huge(巨大图鉴) | both
+  ranchIllustratedPlanMode: 'off',
   // 牧场幼崽策略(独立于农场种植策略)
   ranchCubStrategy: 'max_profit',
   ranchCubPriority: [] as number[],
@@ -672,6 +674,134 @@ async function illustratedPlanAction(kind: 'status' | 'run' | 'sync') {
     illustratedPlanBusy.value = false
   }
 }
+
+// ==================== 牧场图鉴激活计划(2026-12-08) ====================
+// 普通图鉴(101) + 巨大图鉴(重量分档位), 规则同农场: 优先没激活的、一次只做 1 个、
+// 做过的目标不再做。巨大图鉴没"买"这一说 —— 巨大幼崽只能靠变异, 有就放 1 只涨重量分。
+// 枚举值走常量表: 同 test-ranch-cub-buy 的源码顺序断言(它拿肥料策略里第一个 both 字面量当锚点, 这里不能先出现)
+const RANCH_ILLUSTRATED_PLAN_MODES = ['off', 'normal', 'huge', 'both'] as const
+const ranchIllustratedPlanOptions = [
+  { label: '关闭', value: RANCH_ILLUSTRATED_PLAN_MODES[0] },
+  { label: '只做普通图鉴', value: RANCH_ILLUSTRATED_PLAN_MODES[1] },
+  { label: '只做巨大图鉴', value: RANCH_ILLUSTRATED_PLAN_MODES[2] },
+  { label: '普通 + 巨大', value: RANCH_ILLUSTRATED_PLAN_MODES[3] },
+]
+const ranchPlanBusy = ref(false)
+const ranchPlanError = ref('')
+const ranchPlanMsg = ref('')
+const ranchPlanData = ref<any>(null)
+
+const ranchPlanStats = computed(() => {
+  const d = ranchPlanData.value
+  if (!d || !d.enabled)
+    return [] as Array<{ label: string, value: string }>
+  const rows: Array<{ label: string, value: string }> = []
+  if (d.normal) {
+    const st = d.normal.stats || {}
+    if (!d.normal.ok) {
+      rows.push({ label: '普通图鉴', value: `查询失败: ${d.normal.reason || ''}` })
+    }
+    else {
+      rows.push({ label: '普通图鉴', value: `未激活 ${st.unactivated}/${st.total} · 能买 ${d.normal.ready} · 卡住 ${d.normal.blocked} · 做过的 ${d.normal.attempted} · 已激活 ${st.activated}` })
+    }
+  }
+  if (d.huge) {
+    const huge = d.huge
+    if (!huge.ok) {
+      rows.push({ label: '巨大图鉴', value: `查询失败: ${huge.reason || ''}` })
+    }
+    else {
+      const next = huge.next
+        ? `下一档 #${huge.next.level} 还差 ${huge.next.remaining} 分`
+        : '已到最大档'
+      rows.push({ label: '巨大图鉴', value: `重量分 ${huge.score} · ${next} · 可领 ${huge.claimable} 档 · 背包巨大幼崽 ${huge.bagGiantCount}` })
+    }
+  }
+  return rows
+})
+
+const ranchPlanTop = computed(() => {
+  const list = (ranchPlanData.value && ranchPlanData.value.normal && ranchPlanData.value.normal.targets) || []
+  return list
+    .filter((t: any) => !t.attempted)
+    .slice(0, 10)
+    .map((t: any) => ({
+      key: `${t.entryId}`,
+      name: t.name,
+      tag: t.housing === '棚' ? '棚' : '窝',
+      price: t.price || 0,
+      blocked: t.blocked || '',
+    }))
+})
+
+async function ranchPlanAction(kind: 'status' | 'run' | 'sync') {
+  const accountId = String(currentAccountId.value || '')
+  if (!accountId) {
+    showAlert('请先选择账号', 'danger')
+    return
+  }
+  if (ranchPlanBusy.value)
+    return
+  ranchPlanBusy.value = true
+  ranchPlanError.value = ''
+  try {
+    const mode = String(localStrategySettings.value.ranchIllustratedPlanMode || 'off')
+    if (kind === 'run') {
+      const res = await api.post('/api/ranch/plan/run', { mode }, { headers: { 'x-account-id': accountId }, timeout: 95000 })
+      const d = res.data?.data || {}
+      const err = apiError(res, res.data?.data)
+      if (err) {
+        ranchPlanError.value = err
+      }
+      else {
+        const done = Array.isArray(d.done) ? d.done : []
+        const bought = done.filter((x: any) => x.bought > 0)
+        const placed = done.filter((x: any) => x.placed > 0)
+        const skip = done.find((x: any) => x.skipReason)
+        ranchPlanMsg.value = bought.length
+          ? `买下 ${bought.map((x: any) => `${x.target?.name || ''}×1`).join('、')}`
+          : placed.length
+            ? `放巨大幼崽 ${placed.map((x: any) => x.cub?.name || '').join('、')}×1`
+            : skip ? `没做: ${skip.reason || skip.skipReason}` : '没做: 没有可做的目标'
+      }
+    }
+    else if (kind === 'sync') {
+      const res = await api.post('/api/ranch/plan/sync', { mode }, { headers: { 'x-account-id': accountId }, timeout: 60000 })
+      const d = res.data?.data || {}
+      const err = apiError(res, res.data?.data)
+      if (err)
+        ranchPlanError.value = err
+      else
+        ranchPlanMsg.value = `同步完成: 新记 ${d.synced || 0} 个已激活, 累计 ${d.doneCount || 0} 个`
+    }
+    const res2 = await api.get('/api/ranch/plan', { headers: { 'x-account-id': accountId }, params: { mode }, timeout: 60000 })
+    const err2 = apiError(res2, res2.data?.data)
+    if (err2)
+      ranchPlanError.value = err2
+    else
+      ranchPlanData.value = res2.data?.data || null
+  }
+  catch (e: any) {
+    ranchPlanError.value = e?.response?.data?.error || e?.message || '请求失败(账号未运行?)'
+  }
+  finally {
+    ranchPlanBusy.value = false
+  }
+}
+
+// 切账号就清空(牧场计划按账号算)
+watch(currentAccountId, () => {
+  ranchPlanData.value = null
+  ranchPlanMsg.value = ''
+  ranchPlanError.value = ''
+})
+
+// 开了牧场计划才自动拉一次(关着别白打请求)
+watchEffect(() => {
+  const mode = String(localStrategySettings.value.ranchIllustratedPlanMode || 'off')
+  if (mode !== 'off' && currentAccountId.value && !ranchPlanData.value && !ranchPlanBusy.value)
+    ranchPlanAction('status')
+})
 
 // 切账号就清空(清单是按账号算的, 留着会串号)
 watch(currentAccountId, () => {
@@ -1129,6 +1259,7 @@ function syncLocalStrategySettings(submitted?: any) {
     bagSeedFallbackStrategy: settings.value.bagSeedFallbackStrategy ?? 'level',
     plantSeedExclude: settings.value.plantSeedExclude ?? [],
     illustratedPlanMode: settings.value.illustratedPlanMode ?? 'off',
+    ranchIllustratedPlanMode: settings.value.ranchIllustratedPlanMode ?? 'off',
     // 牧场幼崽策略
     ranchCubStrategy: settings.value.ranchCubStrategy ?? 'max_profit',
     ranchCubPriority: settings.value.ranchCubPriority ?? [],
@@ -3222,6 +3353,88 @@ async function onBackupFileChange(ev: Event) {
 
           <template v-else>
             <!-- ===== 牧场幼崽策略(与农场"种植策略"完全同构) ===== -->
+            <!-- 牧场图鉴激活计划(2026-12-08): 普通图鉴优先养未激活的动物, 巨大图鉴按重量档位放巨大幼崽 -->
+            <div class="border border-teal-200 rounded-lg bg-teal-50/70 p-3 space-y-3 dark:border-teal-800/50 dark:bg-teal-900/20">
+              <div class="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div class="text-sm text-teal-900 font-semibold dark:text-teal-200">
+                    牧场图鉴激活计划
+                  </div>
+                  <p class="mt-1 text-xs text-teal-700/90 dark:text-teal-300/90">
+                    优先处理「图鉴里还没激活」的目标。<span class="font-semibold">普通图鉴</span>：一个目标只买 <span class="font-semibold">1 只</span>幼崽、只占 1 个栏位，养过一次就不再买（图鉴要收到手才激活）。
+                    <span class="font-semibold">巨大图鉴</span>：重量分档位，下一档没到就放 1 只巨大幼崽涨重量分，到了就停 —— 巨大幼崽只能靠变异，有才放。
+                  </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <button
+                    class="rounded bg-teal-100 px-2 py-1 text-xs text-teal-700 transition dark:bg-teal-900/50 hover:bg-teal-200 dark:text-teal-300"
+                    :disabled="ranchPlanBusy"
+                    @click="ranchPlanAction('status')"
+                  >
+                    {{ ranchPlanBusy ? '查询中...' : '查看未激活' }}
+                  </button>
+                  <button
+                    class="rounded bg-teal-600 px-2 py-1 text-xs text-white transition hover:bg-teal-700"
+                    :class="ranchPlanBusy ? 'opacity-60' : ''"
+                    :disabled="ranchPlanBusy"
+                    @click="ranchPlanAction('run')"
+                  >
+                    手动做一次
+                  </button>
+                  <button
+                    class="rounded bg-teal-100 px-2 py-1 text-xs text-teal-700 transition dark:bg-teal-900/50 hover:bg-teal-200 dark:text-teal-300"
+                    :disabled="ranchPlanBusy"
+                    @click="ranchPlanAction('sync')"
+                  >
+                    同步已激活
+                  </button>
+                </div>
+              </div>
+
+              <BaseSelect
+                v-model="localStrategySettings.ranchIllustratedPlanMode"
+                label="计划范围"
+                :options="ranchIllustratedPlanOptions"
+              />
+
+              <div v-if="ranchPlanError" class="text-xs text-red-600 dark:text-red-400">
+                {{ ranchPlanError }}
+              </div>
+              <div v-else-if="ranchPlanMsg" class="text-xs text-teal-800 dark:text-teal-200">
+                {{ ranchPlanMsg }}
+              </div>
+
+              <div v-if="ranchPlanStats.length" class="space-y-1">
+                <div
+                  v-for="row in ranchPlanStats"
+                  :key="row.label"
+                  class="flex flex-wrap items-baseline gap-2 text-xs text-teal-800 dark:text-teal-200"
+                >
+                  <span class="font-semibold">{{ row.label }}</span>
+                  <span class="text-teal-700/90 dark:text-teal-300/90">{{ row.value }}</span>
+                </div>
+              </div>
+
+              <div v-if="ranchPlanTop.length" class="grid gap-2 lg:grid-cols-3 sm:grid-cols-2">
+                <div
+                  v-for="t in ranchPlanTop"
+                  :key="t.key"
+                  class="border border-teal-200 rounded-lg bg-white p-2 dark:border-teal-700/50 dark:bg-gray-800"
+                >
+                  <div class="flex items-center justify-between gap-1.5">
+                    <span class="truncate text-sm text-gray-800 font-medium dark:text-gray-200">{{ t.name }}</span>
+                    <span class="shrink-0 rounded bg-teal-100 px-1.5 py-0.5 text-[10px] text-teal-700 dark:bg-teal-900/40 dark:text-teal-300">
+                      {{ t.tag }}
+                    </span>
+                  </div>
+                  <div class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    <span v-if="t.price > 0">{{ t.price }} 金券/只</span>
+                    <span v-if="t.blocked" class="text-rose-600 dark:text-rose-400"> · {{ t.blocked }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div class="border border-amber-200 rounded-lg bg-amber-50/40 p-4 space-y-3 dark:border-amber-800/50 dark:bg-amber-900/10">
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div>

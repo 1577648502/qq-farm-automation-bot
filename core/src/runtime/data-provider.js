@@ -133,6 +133,10 @@ function createDataProvider(options) {
         getIllustratedPlan: (accountRef, mode) => callWorkerApi(resolveAccountRefId(accountRef), 'getIllustratedPlan', mode || ''),
         runIllustratedPlan: (accountRef, mode, maxTargets) => callWorkerApi(resolveAccountRefId(accountRef), 'runIllustratedPlan', mode || '', maxTargets || 1),
         syncIllustratedPlan: (accountRef, mode) => callWorkerApi(resolveAccountRefId(accountRef), 'syncIllustratedPlan', mode || ''),
+        // 牧场图鉴激活计划(2026-12-08): 普通图鉴(101) + 巨大图鉴(重量分档位), 与农场独立
+        getRanchPlan: (accountRef, mode) => callWorkerApi(resolveAccountRefId(accountRef), 'getRanchPlan', mode || ''),
+        runRanchPlan: (accountRef, mode) => callWorkerApi(resolveAccountRefId(accountRef), 'runRanchPlan', mode || ''),
+        syncRanchPlan: (accountRef, mode) => callWorkerApi(resolveAccountRefId(accountRef), 'syncRanchPlan', mode || ''),
         getWeatherOverview: (accountRef) => callWorkerApi(resolveAccountRefId(accountRef), 'getWeatherOverview'),
         buyWeatherBottle: (accountRef, count) => callWorkerApi(resolveAccountRefId(accountRef), 'buyWeatherBottle', [count || 1]),
         useWeatherBottleOnFriend: (accountRef, friendUid) => callWorkerApi(resolveAccountRefId(accountRef), 'useWeatherBottleOnFriend', [friendUid]),
@@ -217,6 +221,8 @@ function createDataProvider(options) {
                 preferredSeedId,
                 // 图鉴激活计划(2026-12-08): off/normal/golden/both
                 illustratedPlanMode: body.illustratedPlanMode,
+                // 牧场图鉴激活计划(2026-12-08): off/normal/huge/both
+                ranchIllustratedPlanMode: body.ranchIllustratedPlanMode,
                 // 牧场幼崽策略(独立于农场种植策略)
                 ranchCubStrategy: body.ranchCubStrategy,
                 ranchCubPriority: body.ranchCubPriority,
