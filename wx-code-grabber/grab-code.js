@@ -168,30 +168,59 @@ function agentFor(protocol) {
     return protocol === 'http:' ? AGENT_HTTP : AGENT_HTTPS;
 }
 
-function hasRunningFarm() {
+function farmProcesses() {
+    // ⚠ 用 getProcessTree()(ps -eo pid,ppid,comm) 只看**可执行名**, 不扫整条命令行:
+    //   `ps -Ao command=` 会把外层 shell/包装脚本里的 "QQEXMiniProgram" 字样也算进来,
+    //   2026-12-09 实测: pkill 已经杀干净了, 判定却仍报「小程序没关掉」(假失败)。
     try {
-        const out = execFileSync('ps', ['-Ao', 'command='], { timeout: 5000, encoding: 'utf8' });
-        return /QQEXMiniProgram/.test(out);
-    } catch (_) { return false; }
+        const list = platform.getProcessTree ? platform.getProcessTree() : [];
+        return (Array.isArray(list) ? list : []).filter(r => /QQEXMiniProgram/.test(String((r && r.commandLine) || '')));
+    } catch (_) { return []; }
 }
 
-function closeRunningFarm() {
-    try { execFileSync('pkill', ['-f', 'QQEXMiniProgram'], { timeout: 5000 }); } catch (_) { /* 无匹配时退出码 1 */ }
+function hasRunningFarm() {
+    return farmProcesses().length > 0;
+}
+
+function closeRunningFarm(signal) {
+    try { execFileSync('pkill', signal ? ['-9', '-f', 'QQEXMiniProgram'] : ['-f', 'QQEXMiniProgram'], { timeout: 5000 }); }
+    catch (_) { /* 无匹配时退出码 1 */ }
+}
+
+/** 优雅退出(AppleScript): 让小程序宿主自己收尾 */
+function quitFarmGracefully() {
+    if (process.platform !== 'darwin') return false;
+    try {
+        execFileSync('osascript', ['-e', 'tell application "QQEXMiniProgram" to quit'], { timeout: 8000 });
+        return true;
+    } catch (_) { return false; }
 }
 
 /**
  * 关掉农场小程序并等它真的退干净。
- * pkill 是异步的, 直接 ps 会抓到还在退出的进程(2026-11-26 实测残留 1 个, 200ms 后才消失),
- * 所以这里补一次 -9 兜底再确认。
+ *
+ * ⚠ 2026-12-09 踩坑: 之前直接 pkill → 3s 不退就 -9。把 QQEXMiniProgram 宿主打僵了之后,
+ *   `tencent://ntqq-open` 再也拉不起农场(进程 0 个, QQ 里点也没反应), 只能重启 QQ 才恢复。
+ *   所以顺序改成: AppleScript 优雅退出 → 不退才 TERM → 最后才 -9。
  */
 async function closeFarmAndWait() {
-    closeRunningFarm();
-    await sleep(400);
-    if (hasRunningFarm()) {
-        try { execFileSync('pkill', ['-9', '-f', 'QQEXMiniProgram'], { timeout: 5000 }); } catch (_) { /* 同上 */ }
-        await sleep(250);
+    if (!hasRunningFarm()) return true;   // 本来就没在跑 → 直接算成功
+    quitFarmGracefully();
+    for (let i = 0; i < 15; i++) {
+        await sleep(200);
+        if (!hasRunningFarm()) return true;
     }
-    return !hasRunningFarm();
+    closeRunningFarm();
+    for (let i = 0; i < 10; i++) {
+        await sleep(200);
+        if (!hasRunningFarm()) return true;
+    }
+    closeRunningFarm('KILL');
+    for (let i = 0; i < 10; i++) {
+        await sleep(200);
+        if (!hasRunningFarm()) return true;
+    }
+    return false;
 }
 
 function fail(msg, detail, code) {
@@ -491,8 +520,7 @@ async function submitCode(code) {
     try {
         if (reopen && hasRunningFarm()) {
             log('农场小程序在运行 → 先关掉，保证重新加载注入后的缓存');
-            closeRunningFarm();
-            await sleep(900);
+            await closeFarmAndWait();
         } else {
             log('不自动关闭/唤起农场（默认），请自己打开 QQ 农场；注入会在下次加载时生效');
         }
@@ -510,8 +538,8 @@ async function submitCode(code) {
             if (attempt > 1) {
                 if (reopen) {
                     log('重试 #' + attempt + '：关掉小程序 → 重新注入 → 再开一次');
-                    closeRunningFarm();
-                    await sleep(1200);
+                    await closeFarmAndWait();
+                    await sleep(600);
                 } else {
                     log('重试 #' + attempt + '：已重新注入缓存 —— 请手动退出并重进 QQ 农场');
                 }
@@ -598,7 +626,10 @@ async function submitCode(code) {
     let closedAfter = false;
     if (reopen && !keepOpen) {
         try { closedAfter = await closeFarmAndWait(); } catch (_) { /* 关不掉不影响结果 */ }
-        if (!jsonOnly) log(closedAfter ? '已关闭 QQ 农场小程序' : '⚠️  小程序没关掉(可手动 pkill -f QQEXMiniProgram)');
+        if (!jsonOnly) {
+            const left = closedAfter ? '' : farmProcesses().map(p => (p && p.pid) || '?').join(',');
+            log(closedAfter ? '已关闭 QQ 农场小程序' : `⚠️  小程序没关掉 (残留 pid: ${left || '未知'}, 可手动 pkill -f QQEXMiniProgram)`);
+        }
     }
 
     if (jsonOnly) {
