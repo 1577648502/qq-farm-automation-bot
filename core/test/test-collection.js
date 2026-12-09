@@ -173,10 +173,14 @@ function purchaseReply(reqBody) {
 
     section('2. 藏品目录(ItemInfo type=35)');
     {
+        // ⚠ 别写死 5 系列 × 6 款: ItemInfo 是同步来的, 2026-12-09 同步后多了「系列6」。
+        //   断言改成"与配置条数一致 + slot 连续", 配置涨了测试不用跟着改。
         const cat = collection.buildCollectionCatalog();
-        check('5 个系列', cat.length === 5, cat.map(s => s.name));
-        check('每系列 6 款', cat.every(s => s.items.length === 6), cat.map(s => s.items.length));
-        check('总计 30 款', cat.reduce((n, s) => n + s.items.length, 0) === 30);
+        const expectedTotal = (require(`${SB}/src/config/gameConfig`).getAllItems() || [])
+            .filter(x => Number(x.type) === 35 && Number(x.id) > 0).length;
+        check('系列数 ≥ 5', cat.length >= 5, cat.map(s => s.name));
+        check('每系列 slot 从 1 连续', cat.every(s => s.items.every((it, i) => it.slot === i + 1)), cat.map(s => s.items.map(i => i.slot)));
+        check(`总计 = ItemInfo type=35 条数(${expectedTotal})`, cat.reduce((n, s) => n + s.items.length, 0) === expectedTotal);
         check('系列名可读', cat[0].name === '氧气小精灵' && cat[4].name === '果冻系列', cat.map(s => s.name));
         check('款式按 slot 排序', cat[0].items[0].slot === 1 && cat[0].items[5].slot === 6, cat[0].items.map(i => i.slot));
         check('有图标资源路径(icon_collect_1_1)', String((require(`${SB}/src/config/gameConfig`).getItemById(cat[0].items[0].id) || {}).icon_res || '').includes('icon_collect_1_1'), cat[0].items[0]);
@@ -214,7 +218,9 @@ function purchaseReply(reqBody) {
         // 网络桩改回放"末包"(星级/展示位齐全); 背包仍回放抓包数据
         collectionReplyHex = '0a280801120e08e5dc2a10011801209098bbd706120e08e4dc2a1001180120cb97bbd70628e80730b009120a08011206080110e5dc2a';
         const ov = await collection.getCollectionOverview({ probe: true });
-        check('目录总数 30', ov.catalogTotal === 30, ov.catalogTotal);
+        const expectedTotal = (require(`${SB}/src/config/gameConfig`).getAllItems() || [])
+            .filter(x => Number(x.type) === 35 && Number(x.id) > 0).length;
+        check(`目录总数 = ItemInfo type=35 条数(${expectedTotal})`, ov.catalogTotal === expectedTotal, ov.catalogTotal);
         check('服务端连通', ov.serverOk === true, ov.serverOk);
         check('已激活藏品 = 2', ov.ownedTotal === 2, ov.ownedTotal);
         const p700005 = ov.series.flatMap(s => s.items).find(i => i.id === 700005);
@@ -224,7 +230,9 @@ function purchaseReply(reqBody) {
         check('评分 1200 / 已领档位 1000', ov.score.total === 1200 && ov.score.claimedTier === 1000, ov.score);
         // ⚠ 不能由 total > claimed 推断"有可领": 实测 1200 > 1000 却回 1047006
         check('claimable 不靠比值推断(为 null, 以试领为准)', ov.score.claimable === null, ov.score.claimable);
-        check('展台数量 = ItemInfo type=34 条数(10)', ov.pedestals.length === 10, ov.pedestals.length);
+        const pedestalTotal = (require(`${SB}/src/config/gameConfig`).getAllItems() || [])
+            .filter(x => Number(x.type) === 34 && Number(x.id) > 0).length;
+        check(`展台数量 = ItemInfo type=34 条数(${pedestalTotal})`, ov.pedestals.length === pedestalTotal, ov.pedestals.length);
         check('至少包含默认展台', ov.pedestals.some(p => p.id === 610100 && p.owned), ov.pedestals.slice(0, 3));
         check('典藏收藏点取自背包', ov.points.collection === 5320, ov.points);
     }

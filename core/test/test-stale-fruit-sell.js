@@ -4,6 +4,8 @@
  * 需求: 红薯(40307)/森野系列(40021/40525~40529)/青梅(41221)/森野柿子(41435)
  *   在 ItemInfo 表里 price=0 且 desc 含"活动期间不可售卖"(但不含"不售卖"等拦截词),
  *   旧逻辑判"无出售价格"全部不卖 → 背包积压数万个。
+ *   ⚠ 2026-12-09 配置同步后红薯 40307 已收录价(240 金币), 这里改用仍是 price=0 的青梅 41221
+ *     锁"纯 id 拦住"的旧行为; 红薯改成断言走 ItemInfo。
  *   实际 Bag 回包每格 #100.show.sell 带真实卖价({货币id, 单价}), 活动结束后照样能卖。
  *
  * 锁住不变量:
@@ -76,8 +78,9 @@ isolateDataDir(SB, 'stale-fruit-test');
 
     section('getSellBlockReason: 无 show 兜底时维持旧行为');
     {
-        // 红薯不带 show: ItemInfo 无价 → 仍拦(纯 id 判定场景)
-        check('纯 id(无 show) 仍拦"无出售价格"', wh.getSellBlockReason(40307) === '无出售价格');
+        // 2026-12-09 配置同步后红薯 40307 已收录价(240), 拿仍是 price=0 的青梅 41221 锁旧行为:
+        // ItemInfo 无价 + 背包不带 show → 拦住(纯 id 判定场景)
+        check('纯 id(无 show) 仍拦"无出售价格"(青梅 41221)', wh.getSellBlockReason(41221) === '无出售价格');
 
         // 普通果实白萝卜: ItemInfo 有价, 不带 show 也可卖
         check('普通果实(ItemInfo 有价)不受影响', wh.getSellBlockReason(40002) === '');
@@ -89,11 +92,18 @@ isolateDataDir(SB, 'stale-fruit-test');
         // ⚠ ItemInfo 里普通果实 234/236 都是 price_id=0(price>0) — 币种由 type=6 隐含,
         //   服务端结算金币, 不该断言 priceId>0 (此前这条反向暴露了测试假通过)
         check(`普通果实走 ItemInfo (price=${p1.price}, priceId=${p1.priceId})`, p1.price > 0);
-        const p2 = wh.getBagItemPrice(mkItem({
+        // 2026-12-09 配置同步: 红薯 40307 的 ItemInfo 已收录 240 金币 → 走 ItemInfo(priceId=0 = 金币)
+        const pPotato = wh.getBagItemPrice(mkItem({
             id: 40307, count: 1,
             show: { sell: { currency_id: 1001, price: 240 } },
         }));
-        check(`红薯走 show 兜底 (${p2.priceId}×${p2.price})`, p2.price === 240 && p2.priceId === 1001);
+        check(`红薯 ItemInfo 已收录价 (${pPotato.priceId}×${pPotato.price})`, pPotato.price === 240);
+        // 仍无价的活动果实(青梅 41221) → 走 show 兜底
+        const p2 = wh.getBagItemPrice(mkItem({
+            id: 41221, count: 1,
+            show: { sell: { currency_id: 1001, price: 240 } },
+        }));
+        check(`青梅走 show 兜底 (${p2.priceId}×${p2.price})`, p2.price === 240 && p2.priceId === 1001);
     }
 
     // ===== 4) sellAllFruits 端到端 =====
