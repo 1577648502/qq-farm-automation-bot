@@ -276,7 +276,7 @@ async function getRanchPlanStatus(opts = {}) {
             const goods = shop.map.get(t.animalId) || null;
             let blocked = '';
             if (!goods) blocked = '幼崽商店里没有这只动物';
-            else if (!goods.unlocked) blocked = `需要 ${goods.requiredLevel} 级(或未解锁)`;
+            else if (!goods.unlocked) blocked = goods.requiredLevel > 0 ? `需要牧场 ${goods.requiredLevel} 级` : '幼崽商店里还没解锁';
             else if (goods.remaining !== null && goods.remaining <= 0) blocked = '今日限购已满';
             return {
                 ...t,

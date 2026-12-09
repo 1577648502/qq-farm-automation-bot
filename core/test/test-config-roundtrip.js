@@ -34,6 +34,7 @@ const SAMPLES = {
     plantingStrategy: 'max_profit',
     preferredSeedId: 20072,
     illustratedPlanMode: 'both',          // 2026-12-08 线上踩坑字段
+    ranchIllustratedPlanMode: 'huge',     // 牧场图鉴(off/normal/huge/both)
     // bagSeedPriority / bagSeedFallbackStrategy 不在 getConfigSnapshot 里, 由 getter 断言(见下)
     plantSeedExclude: [20003],
     plantOrderRandom: true,
@@ -99,6 +100,7 @@ check('被改的那个字段是新值', snap2.robMaxPerRun === 3, snap2.robMaxPe
 
 section('getter 走的是同一条 normalize 路径, 必须同值');
 check('getIllustratedPlanMode = both', store.getIllustratedPlanMode(ACC) === 'both', store.getIllustratedPlanMode(ACC));
+check('getRanchIllustratedPlanMode = huge', store.getRanchIllustratedPlanMode(ACC) === 'huge', store.getRanchIllustratedPlanMode(ACC));
 check('getPlantingStrategy = max_profit', store.getPlantingStrategy(ACC) === 'max_profit', store.getPlantingStrategy(ACC));
 check('getPreferredSeed = 20072', store.getPreferredSeed(ACC) === 20072, store.getPreferredSeed(ACC));
 check('getRanchCubStrategy = max_level', store.getRanchCubStrategy(ACC) === 'max_level', store.getRanchCubStrategy(ACC));
@@ -113,10 +115,15 @@ store.applyConfigSnapshot({ illustratedPlanMode: '乱写' }, { accountId: ACC, p
 check('非法 mode 保持原值 both', store.getIllustratedPlanMode(ACC) === 'both', store.getIllustratedPlanMode(ACC));
 store.applyConfigSnapshot({ illustratedPlanMode: 'golden' }, { accountId: ACC, persist: false });
 check('合法 mode golden 生效', store.getIllustratedPlanMode(ACC) === 'golden', store.getIllustratedPlanMode(ACC));
+store.applyConfigSnapshot({ ranchIllustratedPlanMode: '乱写' }, { accountId: ACC, persist: false });
+check('牧场非法 mode 保持原值 huge', store.getRanchIllustratedPlanMode(ACC) === 'huge', store.getRanchIllustratedPlanMode(ACC));
+store.applyConfigSnapshot({ ranchIllustratedPlanMode: 'normal' }, { accountId: ACC, persist: false });
+check('牧场合法 mode normal 生效', store.getRanchIllustratedPlanMode(ACC) === 'normal', store.getRanchIllustratedPlanMode(ACC));
 
 section('config_sync 快照要带上这个字段(否则 worker 永远读 off)');
 const fs = require('node:fs');
 const runtimeSrc = fs.readFileSync(path.join(SB, 'src/runtime/runtime-state.js'), 'utf8');
 check('buildConfigSnapshotForAccount 下发 illustratedPlanMode', /illustratedPlanMode:/.test(runtimeSrc));
+check('buildConfigSnapshotForAccount 下发 ranchIllustratedPlanMode', /ranchIllustratedPlanMode:/.test(runtimeSrc));
 
 finish();
