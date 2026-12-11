@@ -5520,6 +5520,8 @@ async function operateRanch(opts = {}) {
                 detail = r.details.join('，');
             } else if (r.reason) {
                 detail = r.reason;
+            } else if (r.full > 0) {
+                detail = `${r.full} 个商品今日已买满限购`;
             } else {
                 detail = '集市未营业或没有便便';
             }
