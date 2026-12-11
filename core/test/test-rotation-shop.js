@@ -72,6 +72,7 @@ function goodsEntry(g) {
     if (g.discount_from !== undefined) parts.push(vfield(8, g.discount_from));
     if (g.discount_to !== undefined) parts.push(vfield(9, g.discount_to));
     if (g.limit !== undefined) parts.push(vfield(10, g.limit));
+    if (g.bought !== undefined) parts.push(vfield(11, g.bought));
     if (g.uid !== undefined) parts.push(vfield(13, g.uid));
     return lenfield(6, Buffer.concat(parts));
 }
@@ -237,6 +238,77 @@ proto.loadProto().then(async () => {
         check('第一个买的是折扣商品 80012', r.details[0] && /80012|有机化肥/.test(r.details[0]), r.details);
         check('detail 标注折扣', r.details[0] && /折扣/.test(r.details[0]), r.details);
         check('购买按折扣价记账(2280 而非 2850)', /2280/.test(r.details[0] || ''), r.details);
+    }
+
+    section('6. 每日限购 #10 / 已购 #11(2026-12-11 抓包 20261211-212829)');
+    {
+        // 真实回包: 302 号商品 #10=4 #11=3(已买 3 件), 买 1 件后 #11 变 4
+        const CAP2 = path.join(__dirname, '..', '..', 'wx-code-grabber', 'captures',
+            '20261211-212829_牧场游商兑换数量.decoded.jsonl');
+        let buf2 = null;
+        if (fs.existsSync(CAP2)) {
+            for (const line of fs.readFileSync(CAP2, 'utf8').split('\n')) {
+                if (!line.trim()) continue;
+                let j; try { j = JSON.parse(line); } catch { continue; }
+                if ((j.key || '').includes('RotationShopInfo') && j.dir === 'S->C' && j.bodyHex) {
+                    buf2 = Buffer.from(j.bodyHex, 'hex'); break;
+                }
+            }
+        }
+        check('抓到 20261211 游商样本', !!buf2);
+        if (buf2) {
+            const parsed = freshRanch().__privateRanchFns.parseRotationShopReply(buf2);
+            const g302 = parsed.goods.find(g => g.uid === 302);
+            check('302 号商品解析出 limit=4 / bought=3',
+                !!g302 && g302.limit === 4 && g302.bought === 3, g302);
+        }
+
+        // 已购 3/4 → 只买剩余的 1 件(不是按 #10 买 4)
+        const goods = [{ group: 2, seq: 3, item_id: 80011, currency_id: 1008, price: 100, limit: 4, bought: 3, uid: 302 }];
+        let payCount = [];
+        installStub({
+            RotationShopInfo: () => buildShopReply(goods),
+            RotationBuyGoods: (body) => {
+                payCount.push(Number(types.RotationBuyGoodsRequest.decode(body).num));
+                return types.RotationBuyGoodsReply.encode(types.RotationBuyGoodsReply.create({})).finish();
+            },
+            Bag: () => types.BagReply.encode(types.BagReply.create({ item_bag: { items: [{ id: 1008, count: 10000 }] } })).finish(),
+            'gamepb.itempb.ItemService.GetBag': () => types.GetBagReply.encode(types.GetBagReply.create({ items: [] })).finish(),
+        });
+        require(`${SB}/src/utils/network`).getUserState().level = 50;
+        let r = await freshRanch().__privateRanchFns.autoBuyRotationShop({});
+        check('买满前只买剩余 1 件', r.bought === 1 && payCount[0] === 1, { bought: r.bought, payCount });
+        check('detail 记录 x1', /x1/.test((r.details[0] || '')), r.details);
+
+        // 已购 2/2(今天买满) → 一件都不发
+        const fullGoods = [{ group: 1, seq: 1, item_id: 80011, currency_id: 7002, price: 3, limit: 2, bought: 2, uid: 101 }];
+        let sent = 0;
+        installStub({
+            RotationShopInfo: () => buildShopReply(fullGoods),
+            RotationBuyGoods: () => { sent += 1; return types.RotationBuyGoodsReply.encode(types.RotationBuyGoodsReply.create({})).finish(); },
+            GetBag: () => types.GetBagReply.encode(types.GetBagReply.create({ items: [{ id: 7002, count: 99999 }] })).finish(),
+            'gamepb.itempb.ItemService.GetBag': () => types.GetBagReply.encode(types.GetBagReply.create({ items: [] })).finish(),
+            Bag: () => types.BagReply.encode(types.BagReply.create({ item_bag: { items: [] } })).finish(),
+        });
+        r = await freshRanch().__privateRanchFns.autoBuyRotationShop({});
+        check('买满的商品一件都不发', sent === 0 && r.bought === 0, { sent, bought: r.bought });
+        check('full 计数 = 1', r.full === 1, r.full);
+
+        // 限购 4、已购 0、余额够 → 一次买 4 件
+        const four = [{ group: 1, seq: 1, item_id: 80012, currency_id: 7002, price: 3, limit: 4, bought: 0, uid: 102 }];
+        payCount = [];
+        installStub({
+            RotationShopInfo: () => buildShopReply(four),
+            RotationBuyGoods: (body) => {
+                payCount.push(Number(types.RotationBuyGoodsRequest.decode(body).num));
+                return types.RotationBuyGoodsReply.encode(types.RotationBuyGoodsReply.create({})).finish();
+            },
+            GetBag: () => types.GetBagReply.encode(types.GetBagReply.create({ items: [{ id: 7002, count: 99999 }] })).finish(),
+            'gamepb.itempb.ItemService.GetBag': () => types.GetBagReply.encode(types.GetBagReply.create({ items: [] })).finish(),
+            Bag: () => types.BagReply.encode(types.BagReply.create({ item_bag: { items: [] } })).finish(),
+        });
+        r = await freshRanch().__privateRanchFns.autoBuyRotationShop({});
+        check('一次买满 4 件', r.bought === 4 && payCount[0] === 4, { bought: r.bought, payCount });
     }
 
     finish();

@@ -3718,6 +3718,9 @@ async function getRotationShop() {
         const it = nameOf ? nameOf(g.itemId) : null;
         g.name = (it && it.name) || '';
         g.image = getAnimalImage(g.itemId);   // 道具图标同一查找链(化肥/便便等都有)
+        // 今日还能买几件(#10 限购 - #11 已购); 0 = 今天买满了
+        const limitTotal = toNum(g.limit);
+        g.remaining = limitTotal > 0 ? Math.max(0, limitTotal - toNum(g.bought)) : null;
     }
     return shop;
 }
@@ -3775,6 +3778,9 @@ function parseRotationShopReply(bodyBytes) {
                 else if (f2 === 8) g.discountFrom = Number(v2) * 1000;
                 else if (f2 === 9) g.discountTo = Number(v2) * 1000;
                 else if (f2 === 10) g.limit = Number(v2);
+                // #11 = 今日已购数量(2026-12-11 抓包 20261211-212829 实证:
+                //   买前 302 号商品 #10=4/#11=3, 买 1 件后回包变成 #10=4/#11=4)
+                else if (f2 === 11) g.bought = Number(v2);
                 else if (f2 === 12 && w2 === 2) {
                     // 限制条件: {1: "最低等级", 2: "5"} —— 等级不够时服务端拒绝购买(1004012)
                     const cond = {};
@@ -4214,7 +4220,7 @@ async function autoStealFriendProduce(opts = {}) {
 }
 
 async function autoBuyRotationShop(_opts = {}) {
-    const result = { bought: 0, details: [], reason: '' };
+    const result = { bought: 0, details: [], reason: '', full: 0 };
     const shop = await getRotationShop();
     if (!shop.open) {
         result.reason = '集市未营业';
@@ -4302,10 +4308,14 @@ async function autoBuyRotationShop(_opts = {}) {
         const unitPrice = isPine ? effectiveRotationPrice(g) : Number(g.price);
         const balance = isPine ? pineCount : poopCount;
         if (balance < unitPrice) continue;
-        // 限购次数
-        const maxByLimit = Number(g.limit) > 0 ? Number(g.limit) : 99;
+        // 今日限购 = #10 限购总数 - #11 已购数量(2026-12-11 抓包补上 #11;
+        //   以前只按 #10 算, 已经买过的还会再发满额请求 → 服务端 1004010 每轮刷 skip)
+        const limitTotal = Number(g.limit) > 0 ? Number(g.limit) : 99;
+        const alreadyBought = Math.max(0, toNum(g.bought));
+        const remaining = Math.max(0, limitTotal - alreadyBought);
+        if (remaining <= 0) { result.full += 1; continue; }
         const affordable = Math.floor(balance / unitPrice);
-        const count = Math.min(maxByLimit, affordable);
+        const count = Math.min(remaining, affordable);
         if (count <= 0) continue;
         try {
             // ⚠ 20261117 抓包修正: 游商购买的真实接口是 RotationBuyGoods,
@@ -4315,6 +4325,7 @@ async function autoBuyRotationShop(_opts = {}) {
                 const spent = unitPrice * count;
                 if (isPine) pineCount -= spent;
                 else poopCount -= spent;
+                g.bought = alreadyBought + count;   // 今日已购累加, 同一轮里后续判断用
                 result.bought += count;
                 const priceNote = isPine
                     ? `松果币${spent}${g.discounted ? '(折扣价)' : ''}`
@@ -4348,6 +4359,11 @@ async function autoBuyRotationShop(_opts = {}) {
     if (result.bought > 0) {
         log('游商', `兑换完成: ${result.details.join('，')}`, {
             module: 'ranch', event: '游商购买', result: 'ok', count: result.bought,
+        });
+    }
+    if (result.full > 0 && shouldLogOnce('ranch_vendor_full', 'full', 24 * 60 * 60 * 1000)) {
+        log('游商', `${result.full} 个商品今日已买满限购, 跳过`, {
+            module: 'ranch', event: '游商', result: 'skip', count: result.full,
         });
     }
     return result;
